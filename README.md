@@ -1,6 +1,6 @@
 # RSA Connect — Rajasthan Solar Association CRM
 
-A members-only web platform for the Rajasthan Solar Association. It runs on **Cloudflare Pages** (hosting) and **Cloudflare D1** (database). There is no build step and no servers to manage.
+A members-only web platform for the Rajasthan Solar Association. It runs on **Cloudflare Workers** (hosting + API) and **Cloudflare D1** (database). There is no build step and no servers to manage.
 
 | | Admin (RSA secretariat) | Member login |
 |---|---|---|
@@ -19,42 +19,29 @@ public/                 the app (index.html, styles.css, app.js)
 public/assets/          rsa-logo.svg, rsa-mark.svg  ← replace with the real RSA logo
 public/xlsx-reader.js   reads the members .xlsx in the browser
 public/member-import.js maps the sheet's columns to member fields
-functions/              API + sign-in check (Cloudflare Pages Functions)
+src/worker.js           Worker entry: static files + /api routing
+functions/              API + sign-in check
 src/auth.js             password hashing, access codes, sessions
 schema.sql              database tables (no data)
+schema-console.sql      the same, as one line for the D1 dashboard console
 ```
 
 ---
 
 ## 1. Deploy to Cloudflare (one-time setup)
 
-You need Node.js 18 or newer and a Cloudflare account.
+The app runs as a **Cloudflare Worker with static assets** (`src/worker.js` serves `public/` and routes `/api/*`). The database is the D1 database `rsa-db`, whose ID is already in `wrangler.toml`.
 
-```bash
-npm install
-npx wrangler login
-npx wrangler d1 create rsa-db
-```
-
-Copy the `database_id` it prints into `wrangler.toml`, replacing `REPLACE_WITH_YOUR_D1_DATABASE_ID`. Then create the tables:
-
-```bash
-npm run db:remote
-```
-
-**Connect GitHub:** go to the Cloudflare dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**. Pick this repository and use these settings:
-
-- **Framework preset:** None
-- **Build command:** leave empty
-- **Build output directory:** `public`
-
-Then **Save and Deploy**. After this, every push to `main` redeploys the site.
-
-If the site says the D1 binding is missing, go to **Settings → Bindings → Add → D1 database**. Set the variable name to `DB`, choose database `rsa-db`, then redeploy.
+1. **Create the tables:** Cloudflare → **D1** → `rsa-db` → **Console**. Paste the one line from `schema-console.sql` and click **Execute**. Check with `/tables`: you should see 10 tables.
+2. **Connect GitHub:** Cloudflare → **Workers & Pages** → **Create** → **Import a repository** → choose `rsa-connect`.
+   - **Project name:** `rsa-connect` (must match `name` in `wrangler.toml`)
+   - **Build command:** leave empty
+   - **Deploy command:** `npx wrangler deploy`
+3. Click **Deploy**. The site appears at `https://rsa-connect.<your-subdomain>.workers.dev`. Every push to `main` redeploys it.
 
 ## 2. Create the admin account
 
-In the Pages project, go to **Settings → Variables and Secrets** and add these. Add them as **Secret** type:
+In the Worker (Workers & Pages → `rsa-connect`), go to **Settings → Variables and Secrets** and add these. Add them as **Secret** type:
 
 | Name | Value |
 |---|---|
@@ -62,7 +49,7 @@ In the Pages project, go to **Settings → Variables and Secrets** and add these
 | `ADMIN_PASSWORD` | a strong password |
 | `ADMIN_NAME` | optional, e.g. the secretariat's name |
 
-Redeploy. Sign in with that email and password: the first sign-in creates the admin account. More admins can be added later under **Logins & access**.
+Click **Deploy** when saving the secrets (or push any change). Sign in with that email and password: the first sign-in creates the admin account. More admins can be added later under **Logins & access**.
 
 ## 3. Load the members
 
@@ -90,7 +77,7 @@ npm run db:local
 npm run dev
 ```
 
-`.dev.vars` holds a local demo admin. Open http://localhost:8788 and sign in with the demo admin from `.dev.vars`. Local data is kept in `.wrangler/` and is never uploaded.
+`.dev.vars` holds a local demo admin. Open http://localhost:8787 and sign in with the demo admin from `.dev.vars`. Local data is kept in `.wrangler/` and is never uploaded.
 
 ## Back up
 

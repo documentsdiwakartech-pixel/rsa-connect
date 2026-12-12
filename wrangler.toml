@@ -1,11 +1,19 @@
+# Deployed as a Cloudflare Worker with static assets.
+# Cloudflare Workers Builds runs `npx wrangler deploy` on every push to main.
 name = "rsa-connect"
+main = "src/worker.js"
 compatibility_date = "2026-01-01"
-pages_build_output_dir = "public"
 
-# Cloudflare D1 database (rsa-db). To use a different database, create it with:
-#   npx wrangler d1 create rsa-db
-# then paste the database_id it prints below.
+# The website files (index.html, app.js, styles.css, logo...)
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Cloudflare D1 database
 [[d1_databases]]
 binding = "DB"
 database_name = "rsa-db"
 database_id = "3f360265-1639-466e-89ea-88da757ba4cc"
+
+[observability]
+enabled = true
