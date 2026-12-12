@@ -1,31 +1,36 @@
-// Password-protects the whole site (pages + API) with HTTP Basic Auth.
-// Set a secret named APP_PASSWORD in Cloudflare Pages → Settings → Variables and Secrets.
-// Any username works; only the password is checked. If APP_PASSWORD is not set,
-// the site is open — fine for local development, not for production.
+// Every /api request except sign-in needs a valid session cookie.
+// The signed-in user is passed to the API as context.data.user.
+import { userFromRequest } from "../src/auth.js";
 
-function safeEqual(a, b) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
+const PUBLIC_API = new Set(["/api/auth/login", "/api/auth/logout"]);
 
-export async function onRequest({ request, env, next }) {
-  const password = env.APP_PASSWORD;
-  if (!password) return next();
+export async function onRequest(context) {
+  const { request, env, next, data } = context;
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/")) return next();
 
-  const header = request.headers.get("authorization") || "";
-  if (header.startsWith("Basic ")) {
-    try {
-      const decoded = atob(header.slice(6));
-      const supplied = decoded.slice(decoded.indexOf(":") + 1);
-      if (safeEqual(supplied, password)) return next();
-    } catch (_) {
-      /* fall through to challenge */
+  const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+  if (!env.DB) return new Response(JSON.stringify({ error: "D1 binding 'DB' is not configured." }), { status: 500, headers });
+
+  // Writes must be JSON: blocks cross-site form posts (CSRF) on top of SameSite cookies.
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    const type = request.headers.get("content-type") || "";
+    if (!type.includes("application/json")) {
+      return new Response(JSON.stringify({ error: "Expected JSON" }), { status: 415, headers });
     }
   }
-  return new Response("Authentication required", {
-    status: 401,
-    headers: { "www-authenticate": 'Basic realm="Rajasthan Solar Association", charset="UTF-8"' },
-  });
+
+  if (PUBLIC_API.has(url.pathname)) return next();
+
+  let user = null;
+  try {
+    user = await userFromRequest(env.DB, request);
+  } catch (err) {
+    const msg = String(err?.message || err);
+    const hint = /no such table/i.test(msg) ? "Database tables are missing. Run schema.sql (see README)." : msg;
+    return new Response(JSON.stringify({ error: hint }), { status: 500, headers });
+  }
+  if (!user) return new Response(JSON.stringify({ error: "Please sign in." }), { status: 401, headers });
+  data.user = user;
+  return next();
 }

@@ -1,6 +1,7 @@
 {
   "name": "rsa-registry",
   "private": true,
+  "type": "module",
   "description": "Rajasthan Solar Association — member & pipeline registry (Cloudflare Pages + D1)",
   "scripts": {
     "db:local": "wrangler d1 execute rsa-db --local --file=schema.sql",

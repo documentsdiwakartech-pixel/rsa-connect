@@ -1,69 +1,167 @@
-// Rajasthan Solar Association — registry front end.
-// Every section is described in MODULES; forms, tables and search are generated from it.
-// To add a field: add a column in schema.sql (ALTER TABLE on the live DB) and a field entry here.
+// RSA CRM front end. Plain JS modules, no build step.
+import { readFirstSheet } from "./xlsx-reader.js";
+import { rowsToMembers } from "./member-import.js";
 
-const MEMBER_TYPES = ["Developer", "EPC Contractor", "Manufacturer", "Distributor", "Consultant", "Installer", "Other"];
+/* =========================================================== icons (Lucide, ISC) */
+const ICONS = {
+  grid: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+  trend: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  rupee: '<path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a5 5 0 0 0 0-10"/>',
+  receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 17.5v-11"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  idcard: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2"/><path d="M14 10h4M14 14h4M5.5 17a3 3 0 0 1 5 0"/>',
+  ticket: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  panel: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  link: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  check: '<path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/>',
+  sheet: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h2M14 13h2M8 17h2M14 17h2"/>',
+  eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  back: '<path d="m12 19-7-7 7-7M19 12H5"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+};
+const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+const hydrateIcons = (root = document) =>
+  root.querySelectorAll("[data-icon]").forEach((el) => { if (!el.querySelector("svg")) el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon)); });
+
+/* =========================================================== helpers */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const inr = (n) => "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN");
+// Short form for big figures on cards: ₹1.52 Cr, ₹89.35 L.
+function inrShort(n) {
+  const v = Math.round(Number(n) || 0), a = Math.abs(v);
+  const trim = (x) => x.toFixed(2).replace(/\.?0+$/, "");
+  if (a >= 1e7) return `<span title="${inr(v)}">₹${trim(v / 1e7)}<small>Cr</small></span>`;
+  if (a >= 1e5) return `<span title="${inr(v)}">₹${trim(v / 1e5)}<small>L</small></span>`;
+  return inr(v);
+}
+const num = (n, d = 2) => (Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: d });
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function fmtDate(s) {
+  if (!s) return "";
+  const str = String(s);
+  const m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`;
+  return str;
+}
+const initials = (name) => String(name || "?").replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+const splitList = (s) => String(s || "").split(/\s*[,/;]\s*|\s{2,}/).map((x) => x.trim()).filter(Boolean);
+const telHref = (p) => "tel:" + String(p).replace(/[^\d+]/g, "");
+function waNumber(p) {
+  const d = String(p || "").replace(/\D/g, "");
+  if (d.length === 10) return "91" + d;
+  if (d.length === 12 && d.startsWith("91")) return d;
+  return d.length >= 10 ? d : null;
+}
+const dash = '<span class="dash">—</span>';
+
+async function api(path, opts = {}) {
+  const res = await fetch("/api/" + path, {
+    method: opts.method || "GET",
+    headers: opts.body ? { "content-type": "application/json" } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: "same-origin",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== "auth/login") { showLogin(); throw new Error(data.error || "Please sign in."); }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function toast(msg, isError = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "toast show" + (isError ? " error" : "");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.className = "toast"), 2800);
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Couldn't copy. Select the text and copy it.", true); }
+}
+
+/* =========================================================== config */
 const STREAMS = ["Membership", "Events", "Legal Cases", "Other Initiative"];
-const STAGES = ["Lead", "Qualified", "Proposal", "Negotiation", "Won", "Lost"];
+const BUSINESS_AREAS = ["Developer", "Captive Developer", "Independent Power Producer", "EPC", "Manufacturer", "Dealer", "Finance", "Insurance", "Consultant", "Other"];
+const PILL = {
+  Active: "green", Received: "green", Approved: "green", Paid: "green", Commissioned: "green",
+  Pending: "amber", "In process": "amber", Partial: "amber", "Under construction": "amber",
+  Inactive: "gray", Left: "gray", Dropped: "gray", Complimentary: "gray", "Admin only": "gray",
+  Rejected: "red",
+};
+const pill = (v) => (v ? `<span class="pill ${PILL[v] || ""}">${esc(v)}</span>` : dash);
+
+const MEMBER_FIELDS = [
+  { key: "name", label: "Company name", required: true, full: true },
+  { key: "registration_no", label: "Registration no.", placeholder: "RSA/12/2026/466", admin: true },
+  { key: "business_area", label: "Main business area", type: "select", options: BUSINESS_AREAS, allowOther: true },
+  { key: "status", label: "Membership status", type: "select", options: ["Active", "Pending", "Inactive"], default: "Active", admin: true },
+  { key: "capacity_mw", label: "Operating capacity (MW)", type: "number", step: "0.01" },
+  { key: "contact_person", label: "Authorised person", hint: "The person RSA and other members should contact." },
+  { key: "designation", label: "Designation" },
+  { key: "mobile", label: "Mobile no.", hint: "Separate several numbers with commas." },
+  { key: "email", label: "Email", hint: "The first email is used to sign in." },
+  { key: "address", label: "Company address", type: "textarea", full: true },
+  { key: "city", label: "City" },
+  { key: "website", label: "Website", type: "url" },
+  { key: "gst_number", label: "GST number" },
+  { key: "fee_amount", label: "Fee structure (₹)", type: "number", step: "1", admin: true },
+  { key: "tenure_start", label: "Tenure start", type: "date", admin: true },
+  { key: "fee_received_on", label: "Fee received on", type: "date", admin: true },
+  { key: "valid_till", label: "Valid till / due on", type: "date", admin: true },
+  { key: "fee_status", label: "Fee status", type: "select", options: ["Received", "Pending", "In process"], admin: true },
+  { key: "remarks", label: "Remarks (admin only)", type: "textarea", full: true, admin: true },
+];
 
 const MODULES = {
-  members: {
-    label: "Members", singular: "member", title: "name",
-    lede: "Every company registered with the association.",
-    fields: [
-      { key: "name", label: "Company name", required: true, full: true },
-      { key: "member_type", label: "Type", type: "select", options: MEMBER_TYPES },
-      { key: "status", label: "Status", type: "select", options: ["Active", "Inactive", "Pending"], default: "Active" },
-      { key: "tier", label: "Membership tier", type: "select", options: ["Patron", "Corporate", "Associate", "Individual"] },
-      { key: "capacity_mw", label: "Capacity (MW)", type: "number", step: "0.01" },
-      { key: "city", label: "City" },
-      { key: "district", label: "District" },
-      { key: "gst_number", label: "GST number" },
-      { key: "joined_on", label: "Joined on", type: "date" },
-      { key: "email", label: "Email", type: "email" },
-      { key: "phone", label: "Phone", type: "tel" },
-      { key: "notes", label: "Notes", type: "textarea", full: true },
-    ],
-    columns: ["name", "member_type", "city", "capacity_mw", "tier", "status"],
-    sum: { key: "capacity_mw", label: "MW total", fmt: "mw" },
-  },
-  contacts: {
-    label: "Contacts", singular: "contact", title: "name",
-    lede: "People at member companies.",
-    fields: [
-      { key: "name", label: "Full name", required: true },
-      { key: "member_id", label: "Company", type: "member" },
-      { key: "designation", label: "Designation" },
-      { key: "phone", label: "Phone", type: "tel" },
-      { key: "email", label: "Email", type: "email", full: true },
-      { key: "notes", label: "Notes", type: "textarea", full: true },
-    ],
-    columns: ["name", "member_id", "designation", "phone", "email"],
-  },
   pipeline: {
-    label: "Pipeline", singular: "pipeline item", title: "title",
-    lede: "Deals and opportunities in progress.",
+    label: "Pipeline", singular: "project", icon: "trend", titleKey: "title",
+    lede: "Upcoming capacity: projects members are planning or building.",
+    memberLede: "Upcoming projects of your company. They count towards RSA's pipeline capacity.",
     fields: [
-      { key: "title", label: "Deal / project", required: true, full: true },
-      { key: "member_id", label: "Member", type: "member" },
-      { key: "stage", label: "Stage", type: "select", options: STAGES, default: "Lead" },
-      { key: "value_inr", label: "Value (₹)", type: "number", step: "1" },
+      { key: "title", label: "Project name", required: true, full: true },
+      { key: "member_id", label: "Member company", type: "member", admin: true },
+      { key: "stage", label: "Stage", type: "select", options: ["Planned", "Under development", "Under construction", "Commissioned", "Dropped"], default: "Planned" },
       { key: "capacity_mw", label: "Capacity (MW)", type: "number", step: "0.01" },
-      { key: "expected_close", label: "Expected close", type: "date" },
-      { key: "owner", label: "Owner" },
+      { key: "location", label: "Location / district" },
+      { key: "expected_cod", label: "Expected COD", type: "date" },
+      { key: "value_inr", label: "Project value (₹)", type: "number", step: "1" },
       { key: "notes", label: "Notes", type: "textarea", full: true },
     ],
-    columns: ["title", "member_id", "stage", "value_inr", "capacity_mw", "expected_close"],
-    sum: { key: "value_inr", label: "Total value", fmt: "inr" },
+    columns: ["title", "member_id", "location", "stage", "expected_cod", "capacity_mw"],
+    sum: { key: "capacity_mw", label: "Capacity", fmt: "mw" },
   },
   revenue: {
-    label: "Revenue", singular: "revenue entry", title: "payer",
-    lede: "Money received, by stream.",
+    label: "Revenue", singular: "revenue entry", icon: "rupee", titleKey: "payer",
+    lede: "Fees and other money received by RSA. Visible to admins only.",
     fields: [
-      { key: "received_on", label: "Received on", type: "date", default: () => today() },
+      { key: "received_on", label: "Received on", type: "date", default: () => todayISO() },
       { key: "stream", label: "Stream", type: "select", options: STREAMS, required: true, default: "Membership" },
       { key: "amount", label: "Amount (₹)", type: "number", step: "1", required: true },
-      { key: "member_id", label: "Member", type: "member" },
+      { key: "member_id", label: "Member company", type: "member" },
       { key: "payer", label: "Received from" },
       { key: "payment_mode", label: "Payment mode", type: "select", options: ["Bank transfer", "UPI", "Cheque", "Cash", "Other"] },
       { key: "reference", label: "Reference / receipt no.", full: true },
@@ -73,11 +171,11 @@ const MODULES = {
     sum: { key: "amount", label: "Total", fmt: "inr" },
   },
   expenses: {
-    label: "Expenses", singular: "expense", title: "description",
-    lede: "Spending, with an approval status.",
+    label: "Expenses", singular: "expense", icon: "receipt", titleKey: "description",
+    lede: "RSA spending, with an approval status.",
     fields: [
       { key: "description", label: "Description", required: true, full: true },
-      { key: "spent_on", label: "Date", type: "date", default: () => today() },
+      { key: "spent_on", label: "Date", type: "date", default: () => todayISO() },
       { key: "category", label: "Category", type: "select", options: ["Events", "Office", "Legal", "Travel", "Salaries", "Marketing", "Other"] },
       { key: "amount", label: "Amount (₹)", type: "number", step: "1", required: true },
       { key: "paid_to", label: "Paid to" },
@@ -89,21 +187,24 @@ const MODULES = {
     sum: { key: "amount", label: "Total", fmt: "inr" },
   },
   documents: {
-    label: "Documents", singular: "document", title: "title",
-    lede: "Links to agreements, certificates, filings and minutes.",
+    label: "Documents", singular: "document", icon: "folder", titleKey: "title",
+    lede: "Circulars, minutes, agreements and certificates. Choose who can see each one.",
+    memberLede: "Documents the RSA secretariat has shared with members.",
     fields: [
       { key: "title", label: "Title", required: true, full: true },
-      { key: "category", label: "Category", type: "select", options: ["Agreement", "Certificate", "Invoice", "Legal", "Minutes", "Policy", "Other"] },
+      { key: "category", label: "Category", type: "select", options: ["Circular", "Minutes", "Policy", "Agreement", "Certificate", "Invoice", "Legal", "Other"] },
+      { key: "visibility", label: "Who can see it", type: "select", options: ["Admin only", "All members"], default: "Admin only" },
       { key: "doc_date", label: "Date", type: "date" },
       { key: "member_id", label: "Related member", type: "member" },
-      { key: "url", label: "Link (Google Drive, etc.)", type: "url", full: true },
+      { key: "url", label: "Link (Google Drive, Dropbox…)", type: "url", full: true },
       { key: "notes", label: "Notes", type: "textarea", full: true },
     ],
-    columns: ["title", "category", "member_id", "doc_date", "url"],
+    columns: ["title", "category", "visibility", "doc_date", "url"],
+    memberColumns: ["title", "category", "doc_date", "url"],
   },
   employees: {
-    label: "Employees", singular: "employee", title: "name",
-    lede: "Association staff.",
+    label: "Employees", singular: "staff member", icon: "idcard", titleKey: "name",
+    lede: "RSA's own staff.",
     fields: [
       { key: "name", label: "Full name", required: true },
       { key: "role", label: "Role" },
@@ -115,14 +216,15 @@ const MODULES = {
       { key: "notes", label: "Notes", type: "textarea", full: true },
     ],
     columns: ["name", "role", "phone", "joined_on", "status", "monthly_salary"],
+    sum: { key: "monthly_salary", label: "Monthly payroll", fmt: "inr" },
   },
   bre26: {
-    label: "BRE 26", singular: "BRE 26 entry", title: "name",
+    label: "BRE 26", singular: "BRE 26 entry", icon: "ticket", titleKey: "name",
     lede: "Exhibitors, sponsors, delegates and speakers for BRE 2026.",
     fields: [
       { key: "name", label: "Organisation / name", required: true, full: true },
       { key: "participation", label: "Participation", type: "select", options: ["Exhibitor", "Sponsor", "Delegate", "Speaker", "Partner", "Visitor"] },
-      { key: "member_id", label: "Member (if any)", type: "member" },
+      { key: "member_id", label: "RSA member (if any)", type: "member" },
       { key: "contact_person", label: "Contact person" },
       { key: "phone", label: "Phone", type: "tel" },
       { key: "email", label: "Email", type: "email" },
@@ -135,149 +237,596 @@ const MODULES = {
   },
 };
 
-const PILL = {
-  Active: "ok", Approved: "ok", Won: "ok", Paid: "ok",
-  Inactive: "dim", Left: "dim", Complimentary: "dim",
-  Rejected: "bad", Lost: "bad",
-};
-
-/* ---------- helpers ---------- */
-const $ = (sel, root = document) => root.querySelector(sel);
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const today = () => new Date().toISOString().slice(0, 10);
-const inr = (n) => "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN");
-const num = (n) => (Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
-const date = (s) => (s ? new Date(s + (s.length === 10 ? "T00:00:00" : "Z")).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "");
-
-async function api(path, opts = {}) {
-  const res = await fetch("/api/" + path, {
-    ...opts,
-    headers: { "content-type": "application/json", ...(opts.headers || {}) },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-  return data;
-}
-
-function toast(msg, isError = false) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.className = "toast show" + (isError ? " error" : "");
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.className = "toast"), 2600);
-}
-
-/* ---------- state ---------- */
-const state = { counts: {}, members: [], rows: {}, query: "", sort: null };
+/* =========================================================== state */
+const state = { user: null, counts: {}, members: [], membersLoaded: false, rows: {}, ui: {} };
+const isAdmin = () => state.user?.role === "admin";
 const memberName = (id) => state.members.find((m) => m.id === Number(id))?.name || "";
 
+async function loadMembers(force = false) {
+  if (state.membersLoaded && !force) return state.members;
+  state.members = await api("members");
+  state.membersLoaded = true;
+  return state.members;
+}
 async function refreshCounts() {
   try { state.counts = await api("counts"); } catch { state.counts = {}; }
   renderNav();
 }
-async function loadMembers() {
-  state.members = await api("members");
-  state.members.sort((a, b) => a.name.localeCompare(b.name));
+
+/* =========================================================== auth screens */
+function showOnly(id) {
+  ["login-screen", "setpw-screen", "app-shell"].forEach((s) => ($("#" + s).hidden = s !== id));
+}
+function showLogin() {
+  state.user = null;
+  showOnly("login-screen");
+  setTimeout(() => $("#login-id").focus(), 30);
 }
 
-/* ---------- navigation ---------- */
-function currentRoute() {
-  const r = location.hash.replace(/^#\/?/, "");
-  return MODULES[r] ? r : "dashboard";
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("#login-error");
+  err.textContent = "";
+  const btn = e.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  btn.textContent = "Signing in…";
+  try {
+    const { user } = await api("auth/login", { method: "POST", body: { login: $("#login-id").value, password: $("#login-pw").value } });
+    $("#login-pw").value = "";
+    await startSession(user);
+  } catch (ex) {
+    err.textContent = ex.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Sign in";
+  }
+});
+$(".pw-toggle").addEventListener("click", (e) => {
+  const input = $("#login-pw");
+  input.type = input.type === "password" ? "text" : "password";
+  e.currentTarget.setAttribute("aria-label", input.type === "password" ? "Show password" : "Hide password");
+});
+$("#forgot-link").addEventListener("click", (e) => { e.preventDefault(); $("#forgot-note").hidden = !$("#forgot-note").hidden; });
+
+$("#setpw-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const a = $("#setpw-1").value, b = $("#setpw-2").value, err = $("#setpw-error");
+  if (a.length < 8) return (err.textContent = "Use at least 8 characters.");
+  if (a !== b) return (err.textContent = "The two passwords don't match.");
+  try {
+    await api("auth/password", { method: "POST", body: { password: a } });
+    state.user.must_set_password = false;
+    toast("Password saved");
+    await startSession(state.user);
+  } catch (ex) { err.textContent = ex.message; }
+});
+
+async function logout() {
+  try { await api("auth/logout", { method: "POST", body: {} }); } catch {}
+  Object.assign(state, { user: null, counts: {}, members: [], membersLoaded: false, rows: {}, ui: {} });
+  location.hash = "#/";
+  showLogin();
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-logout]")) { e.preventDefault(); logout(); } });
+
+async function startSession(user) {
+  state.user = user;
+  if (user.must_set_password) { showOnly("setpw-screen"); $("#setpw-1").focus(); return; }
+  showOnly("app-shell");
+  $("#user-name").textContent = user.name || user.email || "Member";
+  $("#user-role").textContent = isAdmin() ? "Super Admin" : "Member";
+  $("#user-avatar").textContent = initials(user.name || user.email);
+  $("#menu-my").hidden = isAdmin() || !user.member_id;
+  await Promise.all([refreshCounts(), loadMembers().catch(() => {})]);
+  if (!isAdmin() && user.member_id) {
+    const mine = state.members.find((m) => m.id === user.member_id);
+    if (mine) $("#user-role").textContent = "Member · " + mine.name;
+  }
+  render();
+}
+
+/* =========================================================== navigation */
+function parseRoute() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  return { page: parts[0] || "dashboard", id: parts[1] ? Number(parts[1]) : null };
+}
+
+function navItems() {
+  const c = state.counts;
+  if (isAdmin()) {
+    return [
+      ["dashboard", "Dashboard", "grid"],
+      ["members", "Members", "users", c.members],
+      ["pipeline", "Pipeline", "trend", c.pipeline],
+      ["revenue", "Revenue", "rupee", c.revenue],
+      ["expenses", "Expenses", "receipt", c.expenses],
+      ["documents", "Documents", "folder", c.documents],
+      ["employees", "Employees", "idcard", c.employees],
+      ["bre26", "BRE 26", "ticket", c.bre26],
+      ["-", "Administration"],
+      ["access", "Logins & access", "shield", c.users],
+      ["import", "Import members", "upload"],
+    ];
+  }
+  return [
+    ["dashboard", "Dashboard", "grid"],
+    ...(state.user?.member_id ? [["my", "My membership", "building"]] : []),
+    ["members", "Member directory", "users", c.members],
+    ...(state.user?.member_id ? [["pipeline", "My projects", "trend", c.pipeline]] : []),
+    ["documents", "Documents", "folder", c.documents],
+  ];
 }
 
 function renderNav() {
-  const route = currentRoute();
-  const link = (key, label, count) =>
-    `<a href="#/${key === "dashboard" ? "" : key}" class="${route === key ? "active" : ""}">
-       <span>${label}</span>${count === undefined ? "" : `<span class="count">${count}</span>`}
-     </a>`;
-  $("#nav").innerHTML =
-    link("dashboard", "Dashboard") +
-    Object.entries(MODULES).map(([k, m]) => link(k, m.label, state.counts[k] ?? 0)).join("");
+  const { page } = parseRoute();
+  $("#nav").innerHTML = navItems().map(([key, label, ic, count]) => {
+    if (key === "-") return `<div class="nav-group">${esc(label)}</div>`;
+    const active = page === key || (key === "my" && page === "members" && parseRoute().id === state.user?.member_id && !isAdmin());
+    return `<a href="#/${key === "dashboard" ? "" : key}" class="${active ? "active" : ""}" title="${esc(label)}">
+      ${icon(ic)}<span class="lbl">${esc(label)}</span>${count === undefined ? "" : `<span class="count">${num(count, 0)}</span>`}</a>`;
+  }).join("");
 }
 
-/* ---------- dashboard ---------- */
-const card = (value, label, cls = "") => `<div class="card"><div class="value ${cls}">${value}</div><div class="label">${label}</div></div>`;
+function pageHead({ icon: ic, title, lede, actions = "" }) {
+  return `<div class="page-head">
+    <div class="head-icon">${icon(ic)}</div>
+    <div><h1>${title}</h1>${lede ? `<p>${lede}</p>` : ""}</div>
+    <div class="head-actions">${actions}</div>
+  </div>`;
+}
 
-async function renderDashboard(view) {
-  let s;
+async function render() {
+  if (!state.user) return;
+  renderNav();
+  const { page, id } = parseRoute();
+  const view = $("#view");
+  closeSearch();
   try {
-    s = await api("stats");
+    if (page === "dashboard") return await (isAdmin() ? adminDashboard(view) : memberDashboard(view));
+    if (page === "my") return await memberProfile(view, state.user.member_id);
+    if (page === "members") return id ? await memberProfile(view, id) : await membersPage(view);
+    if (page === "access" && isAdmin()) return await accessPage(view);
+    if (page === "import" && isAdmin()) return importPage(view);
+    if (MODULES[page] && (isAdmin() || ["documents", "pipeline"].includes(page))) return await modulePage(view, page);
+    view.innerHTML = `<div class="empty">This page doesn't exist or isn't available to your account. <a href="#/">Go to the dashboard</a>.</div>`;
   } catch (e) {
-    view.innerHTML = `<div class="page-head"><div><h1>Association overview</h1></div></div><div class="banner">${esc(e.message)}</div>`;
-    return;
+    view.innerHTML = `<div class="banner">${esc(e.message)}</div>`;
   }
-  const recent = s.recentMembers.length
-    ? `<div class="recent">${s.recentMembers.map((m) => `
-        <div class="recent-row" data-member="${m.id}">
-          <div><b>${esc(m.name)}</b><div class="meta">${esc([m.member_type, m.city].filter(Boolean).join(" · "))}</div></div>
-          <div class="meta">${num(m.capacity_mw)} MW</div>
-          <span class="pill ${PILL[m.status] || ""}">${esc(m.status || "—")}</span>
-        </div>`).join("")}</div>`
-    : `<div class="empty">No members yet. <a href="#/members" data-add="members">Add your first member</a> from the Members tab.</div>`;
+}
+
+window.addEventListener("hashchange", () => { render(); $("#view").focus({ preventScroll: true }); window.scrollTo(0, 0); $("#app-shell").classList.remove("mobile-open"); });
+
+/* =========================================================== dashboards */
+const stat = (ic, label, value, foot = "", cls = "") =>
+  `<div class="card stat"><div class="lbl">${icon(ic)}${label}</div><div class="val ${cls}">${value}</div>${foot ? `<div class="foot">${foot}</div>` : ""}</div>`;
+const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
+const firstName = () => String(state.user?.name || "").split(/[\s,]+/)[0] || "";
+
+async function adminDashboard(view) {
+  view.innerHTML = '<div class="muted">Loading…</div>';
+  const s = await api("stats");
+  const f = s.finance;
+  const overdue = s.renewals.filter((r) => r.overdue).length;
+  $("#bell").hidden = !s.renewals.length;
+  $("#bell-count").textContent = s.renewals.length;
+  const maxArea = Math.max(1, ...s.businessAreas.map((a) => a.n));
+  const fyLabel = `FY ${s.finance.fyStart.slice(0, 4)}–${String(Number(s.finance.fyStart.slice(0, 4)) + 1).slice(2)}`;
 
   view.innerHTML = `
-    <div class="page-head"><div>
-      <h1>Association overview</h1>
-      <p class="lede">A snapshot of members, capacity, and active deals.</p>
-    </div></div>
-    <div class="cards">
-      ${card(num(s.members.total), "Registered members")}
-      ${card(num(s.members.active), "Active members")}
-      ${card(num(s.members.mw), "MW capacity across members")}
-      ${card(num(s.pipeline.open), "Open pipeline items")}
-    </div>
-    <h2 class="section">Pipeline value</h2>
-    <div class="cards">
-      ${card(inr(s.pipeline.openValue), "In open deals")}
-      ${card(inr(s.pipeline.wonValue), "Closed &amp; won")}
-    </div>
-    <h2 class="section">Finances</h2>
-    <div class="cards">
-      ${card(inr(s.finance.revenue), "Total revenue, all streams")}
-      ${card(inr(s.finance.approvedExpenses), "Approved expenses")}
-      ${card(inr(s.finance.net), "Net balance", s.finance.net < 0 ? "neg" : "")}
-      ${card(num(s.finance.awaitingApproval), "Awaiting approval")}
-    </div>
-    <h2 class="section">Revenue by stream</h2>
-    <div class="cards">${STREAMS.map((st) => card(inr(s.revenueByStream[st]), st)).join("")}</div>
-    <h2 class="section">Recently added members</h2>
-    ${recent}`;
-
-  view.querySelectorAll("[data-member]").forEach((el) =>
-    el.addEventListener("click", async () => {
-      const row = state.members.find((m) => m.id === Number(el.dataset.member)) || (await api("members/" + el.dataset.member));
-      openForm("members", row);
-    }));
-  const add = view.querySelector("[data-add]");
-  if (add) add.addEventListener("click", (e) => { e.preventDefault(); location.hash = "#/members"; setTimeout(() => openForm("members"), 50); });
+    ${pageHead({
+      icon: "grid", title: "Association overview",
+      lede: `${greeting()}, ${esc(firstName())}. A snapshot of members, capacity, fees and the pipeline.`,
+      actions: `<a class="btn" href="#/import">${icon("upload")}Import members</a><button class="btn btn-primary" id="add-member">${icon("plus")}Add member</button>`,
+    })}
+    <div class="card strip">${icon("sheet")}<span><b>Membership register</b> <span class="muted">· ${num(s.members.total, 0)} registered · ${num(s.members.active, 0)} active · ${num(s.members.pending, 0)} pending · ${num(s.members.inactive, 0)} inactive</span></span>
+      <a class="btn btn-sm" href="#/members">Open members</a></div>
+    <div class="layout">
+      <div class="stack">
+        <div class="stats">
+          ${stat("users", "Registered members", num(s.members.total, 0), `${num(s.members.inactive, 0)} inactive`)}
+          ${stat("check", "Active members", num(s.members.active, 0), s.members.pending ? `${num(s.members.pending, 0)} pending renewal` : "")}
+          ${stat("zap", "Active capacity", `${num(s.members.activeMw)}<small>MW</small>`, "Across active members")}
+          ${stat("trend", "Upcoming in pipeline", `${num(s.pipeline.mw)}<small>MW</small>`, `${num(s.pipeline.open, 0)} open projects`)}
+        </div>
+        <div>
+          <div class="section-title">Finances <a class="small" href="#/revenue">Revenue →</a></div>
+          <div class="stats">
+            ${stat("rupee", "Total revenue", inrShort(f.revenue), "All streams")}
+            ${stat("receipt", "Approved expenses", inrShort(f.approvedExpenses), f.awaitingApproval ? `${num(f.awaitingApproval, 0)} awaiting approval` : "Nothing awaiting approval")}
+            ${stat("grid", "Net balance", inrShort(f.net), "Revenue − approved expenses", f.net < 0 ? "neg" : "")}
+            ${stat("calendar", `Membership fees, ${fyLabel}`, inrShort(f.feesThisFy), `${num(f.feesThisFyCount, 0)} payments`)}
+          </div>
+        </div>
+        <div>
+          <div class="section-title">Revenue by stream</div>
+          <div class="stats">${STREAMS.map((st) => stat("rupee", st, inrShort(s.revenueByStream[st]))).join("")}</div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h3>Active members by business area</h3><p class="sub">${num(s.members.active, 0)} active members</p></div></div>
+          <div class="bars">${s.businessAreas.length ? s.businessAreas.map((a) => `
+            <div class="bar-row"><span>${esc(a.area)}</span><div class="bar-track"><div class="bar-fill" style="width:${(a.n / maxArea) * 100}%"></div></div><span class="n">${a.n}</span></div>`).join("")
+            : '<div class="list-empty">No active members yet.</div>'}</div>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <div class="card-head"><div><h3>Renewals due</h3><p class="sub">${overdue ? `${overdue} overdue · ` : ""}next 60 days</p></div>
+            ${f.pendingFeesCount ? `<span class="pill amber">${f.pendingFeesCount} fee${f.pendingFeesCount > 1 ? "s" : ""} pending</span>` : ""}</div>
+          <div class="list">${s.renewals.length ? s.renewals.map((r) => `
+            <a class="list-row" href="#/members/${r.id}">
+              <div><div class="t">${esc(r.name)}</div><div class="s">${esc(r.contact_person || "")}</div></div>
+              <div class="r"><div>${inr(r.fee_amount)}</div><div class="s" style="color:${r.overdue ? "var(--red)" : ""}">${r.overdue ? "Overdue · " : "Due "}${fmtDate(r.valid_till)}</div></div>
+            </a>`).join("") : '<div class="list-empty">No renewals due in the next 60 days.</div>'}</div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h3>Recently joined</h3><p class="sub">Newest memberships</p></div></div>
+          <div class="list">${s.recentMembers.length ? s.recentMembers.map((m) => `
+            <a class="list-row" href="#/members/${m.id}">
+              <div><div class="t">${esc(m.name)}</div><div class="s">${esc(m.business_area || "—")}</div></div>
+              <div class="r s">${fmtDate(m.tenure_start)}</div>
+            </a>`).join("") : '<div class="list-empty">No members yet. <a href="#/import">Import the members sheet</a>.</div>'}</div>
+        </div>
+      </div>
+    </div>`;
+  $("#add-member").addEventListener("click", () => editMember());
 }
 
-/* ---------- module list ---------- */
-function cell(mod, key, row) {
+async function memberDashboard(view) {
+  const s = await api("stats");
+  const m = s.myMember;
+  view.innerHTML = `
+    ${pageHead({ icon: "grid", title: `${greeting()}, ${esc(firstName())}`, lede: "Your RSA membership and what's happening across the association." })}
+    <div class="layout">
+      <div class="stack">
+        <div class="stats three">
+          ${stat("users", "Active RSA members", num(s.members.active, 0))}
+          ${stat("zap", "Active capacity", `${num(s.members.activeMw)}<small>MW</small>`, "Across active members")}
+          ${stat("trend", "Upcoming in pipeline", `${num(s.pipeline.mw)}<small>MW</small>`, `${num(s.pipeline.open, 0)} projects`)}
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h3>Recently joined members</h3><p class="sub">Say hello to the newest members</p></div><a class="btn btn-sm" href="#/members">Member directory</a></div>
+          <div class="list">${s.recentMembers.map((r) => `
+            <a class="list-row" href="#/members/${r.id}"><div><div class="t">${esc(r.name)}</div><div class="s">${esc(r.business_area || "")}</div></div>
+            <div class="r s">${esc(r.contact_person || "")}</div></a>`).join("") || '<div class="list-empty">No members to show.</div>'}</div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h3>Shared documents</h3><p class="sub">From the RSA secretariat</p></div><a class="btn btn-sm" href="#/documents">All documents</a></div>
+          <div class="list">${s.sharedDocuments.map((d) => `
+            <a class="list-row" ${d.url ? `href="${esc(d.url)}" target="_blank" rel="noopener"` : `href="#/documents"`}><div><div class="t">${esc(d.title)}</div><div class="s">${esc(d.category || "")}</div></div>
+            <div class="r s">${fmtDate(d.doc_date)}</div></a>`).join("") || '<div class="list-empty">Nothing shared yet.</div>'}</div>
+        </div>
+      </div>
+      <div class="stack">
+        ${m ? `<div class="card">
+          <div class="card-head"><div><h3>${esc(m.name)}</h3><p class="sub">${esc(m.business_area || "RSA member")}</p></div>${pill(m.status)}</div>
+          <dl class="kv">
+            <dt>Registration no.</dt><dd>${esc(m.registration_no || "—")}</dd>
+            <dt>Member since</dt><dd>${fmtDate(m.tenure_start) || "—"}</dd>
+            <dt>Valid till</dt><dd>${fmtDate(m.valid_till) || "—"}</dd>
+            <dt>Membership fee</dt><dd>${m.fee_amount ? inr(m.fee_amount) : "—"}</dd>
+            <dt>Fee status</dt><dd>${pill(m.fee_status)}</dd>
+            <dt>Authorised person</dt><dd>${esc(m.contact_person || "—")}</dd>
+          </dl>
+          <div class="contact-actions"><a class="btn btn-soft" href="#/my">${icon("building")}My membership</a></div>
+        </div>` : `<div class="card card-pad muted">No member company is linked to this login. Contact the RSA secretariat.</div>`}
+      </div>
+    </div>`;
+}
+
+/* =========================================================== members list */
+async function membersPage(view) {
+  const admin = isAdmin();
+  const ui = (state.ui.members ||= { status: admin ? "All" : "Active", area: "", q: "", limit: 100, sort: null });
+  view.innerHTML = `
+    ${pageHead({
+      icon: "users", title: admin ? "Members" : "Member directory",
+      lede: admin ? "Every company registered with RSA. Click a member for full details and contact info." : "Active RSA members and the authorised person to contact at each.",
+      actions: admin ? `<a class="btn" href="#/import">${icon("upload")}Import</a><button class="btn btn-primary" id="add-member">${icon("plus")}Add member</button>` : "",
+    })}
+    <div class="toolbar">
+      <div class="search-box">${icon("search")}<input class="search-input" id="m-search" type="search" placeholder="Search company, person, phone, email${admin ? ", reg. no" : ""}…" value="${esc(ui.q)}"></div>
+      <select class="filter" id="m-area"><option value="">All business areas</option></select>
+      ${admin ? '<div class="chips" id="m-chips"></div>' : ""}
+      <span class="summary" id="m-summary"></span>
+    </div>
+    <div id="m-list"><div class="muted">Loading…</div></div>`;
+  $("#add-member")?.addEventListener("click", () => editMember());
+  await loadMembers(true);
+  const areas = [...new Set(state.members.map((m) => m.business_area).filter(Boolean))].sort();
+  $("#m-area").insertAdjacentHTML("beforeend", areas.map((a) => `<option ${a === ui.area ? "selected" : ""}>${esc(a)}</option>`).join(""));
+  $("#m-search").addEventListener("input", (e) => { ui.q = e.target.value; ui.limit = 100; drawMembers(); });
+  $("#m-area").addEventListener("change", (e) => { ui.area = e.target.value; drawMembers(); });
+  drawMembers();
+}
+
+function memberMatches(m, q) {
+  if (!q) return true;
+  const hay = [m.name, m.contact_person, m.mobile, m.email, m.registration_no, m.business_area, m.city, m.address].join(" ").toLowerCase();
+  return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+}
+
+function drawMembers() {
+  const admin = isAdmin();
+  const ui = state.ui.members;
+  const byArea = state.members.filter((m) => !ui.area || m.business_area === ui.area).filter((m) => memberMatches(m, ui.q));
+  if (admin) {
+    const countOf = (st) => (st === "All" ? byArea.length : byArea.filter((m) => m.status === st).length);
+    $("#m-chips").innerHTML = ["All", "Active", "Pending", "Inactive"].map((st) =>
+      `<button class="chip ${ui.status === st ? "on" : ""}" data-st="${st}">${st}<span>${countOf(st)}</span></button>`).join("");
+    $$("#m-chips .chip").forEach((b) => b.addEventListener("click", () => { ui.status = b.dataset.st; ui.limit = 100; drawMembers(); }));
+  }
+  let rows = byArea.filter((m) => !admin || ui.status === "All" || m.status === ui.status);
+  if (ui.sort) {
+    const { col, dir } = ui.sort;
+    rows = [...rows].sort((a, b) => {
+      const x = a[col], y = b[col];
+      if (x == null || x === "") return 1;
+      if (y == null || y === "") return -1;
+      return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
+    });
+  }
+  const mw = rows.reduce((s, m) => s + (m.status === "Active" ? Number(m.capacity_mw) || 0 : 0), 0);
+  $("#m-summary").innerHTML = `<b>${rows.length}</b> shown${mw ? ` · <b>${num(mw)}</b> MW active` : ""}`;
+
+  const list = $("#m-list");
+  if (!state.members.length) {
+    list.innerHTML = admin
+      ? `<div class="empty"><b>No members yet.</b><br>Import the RSA members Excel sheet or add members one by one.<div class="row-actions" style="justify-content:center"><a class="btn btn-primary" href="#/import">${icon("upload")}Import members sheet</a></div></div>`
+      : `<div class="empty">No members to show yet.</div>`;
+    return;
+  }
+  if (!rows.length) { list.innerHTML = `<div class="empty">No members match your search.</div>`; return; }
+
+  const cols = admin
+    ? [["name", "Company"], ["business_area", "Business area"], ["contact_person", "Authorised person"], ["fee_amount", "Fee", "num"], ["valid_till", "Valid till"], ["status", "Status"]]
+    : [["name", "Company"], ["business_area", "Business area"], ["contact_person", "Authorised person"], ["mobile", "Phone"], ["email", "Email"]];
+  const today = todayISO();
+  const cell = (m, key) => {
+    switch (key) {
+      case "name": return `<div class="t">${esc(m.name)}</div>${admin && m.registration_no ? `<div class="s">${esc(m.registration_no)}</div>` : m.city ? `<div class="s">${esc(m.city)}</div>` : ""}`;
+      case "contact_person": return m.contact_person ? `<div class="t">${esc(splitList(m.contact_person)[0])}</div>${admin && m.mobile ? `<div class="s">${esc(splitList(m.mobile)[0])}</div>` : ""}` : dash;
+      case "fee_amount": return m.fee_amount ? inr(m.fee_amount) : dash;
+      case "valid_till": {
+        if (!m.valid_till) return dash;
+        const late = m.status !== "Inactive" && m.valid_till.length === 10 && m.valid_till < today;
+        return `<span style="${late ? "color:var(--red);font-weight:500" : ""}">${fmtDate(m.valid_till)}</span>${late ? '<div class="s" style="color:var(--red)">Overdue</div>' : ""}`;
+      }
+      case "status": return pill(m.status) + (m.fee_status && m.fee_status !== "Received" ? ` <span class="pill amber">Fee ${esc(m.fee_status.toLowerCase())}</span>` : "");
+      case "mobile": return m.mobile ? esc(splitList(m.mobile)[0]) : dash;
+      case "email": return m.email ? esc(splitList(m.email)[0]) : dash;
+      default: return m[key] ? esc(m[key]) : dash;
+    }
+  };
+  const arrow = (c) => (ui.sort?.col === c ? (ui.sort.dir > 0 ? " ↑" : " ↓") : "");
+  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table>
+    <thead><tr>${cols.map(([k, l, cls]) => `<th data-col="${k}" class="${cls || ""}">${l}${arrow(k)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.slice(0, ui.limit).map((m) => `<tr data-id="${m.id}">${cols.map(([k, , cls]) => `<td class="${cls || ""} ${k === "name" ? "wrap" : ""} ${k === "valid_till" ? "nowrap" : ""}">${cell(m, k)}</td>`).join("")}</tr>`).join("")}</tbody>
+  </table></div>${rows.length > ui.limit ? `<div class="more-row"><button class="btn btn-sm" id="m-more">Show all ${rows.length}</button></div>` : ""}</div>`;
+  $$("#m-list th").forEach((th) => th.addEventListener("click", () => {
+    const col = th.dataset.col;
+    ui.sort = { col, dir: ui.sort?.col === col ? -ui.sort.dir : 1 };
+    drawMembers();
+  }));
+  $$("#m-list tbody tr").forEach((tr) => tr.addEventListener("click", () => (location.hash = `#/members/${tr.dataset.id}`)));
+  $("#m-more")?.addEventListener("click", () => { ui.limit = Infinity; drawMembers(); });
+}
+
+/* =========================================================== member profile */
+function contactLines(m) {
+  const phones = splitList(m.mobile);
+  const emails = splitList(m.email).filter((e) => e.includes("@"));
+  const lines = [];
+  phones.forEach((p) => {
+    const wa = waNumber(p);
+    lines.push(`<div class="contact-line">${icon("phone")}<span class="grow">${esc(p)}</span><span class="acts">
+      <a class="btn btn-sm" href="${telHref(p)}">Call</a>${wa ? `<a class="btn btn-sm" href="https://wa.me/${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ""}</span></div>`);
+  });
+  emails.forEach((e) => lines.push(`<div class="contact-line">${icon("mail")}<span class="grow">${esc(e)}</span><span class="acts"><a class="btn btn-sm" href="mailto:${esc(e)}">Email</a></span></div>`));
+  if (m.address) lines.push(`<div class="contact-line">${icon("pin")}<span class="grow">${esc(m.address)}</span><span class="acts"><a class="btn btn-sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.address)}">Map</a></span></div>`);
+  if (m.website) lines.push(`<div class="contact-line">${icon("globe")}<span class="grow">${esc(m.website)}</span><span class="acts"><a class="btn btn-sm" target="_blank" rel="noopener" href="${esc(/^https?:/i.test(m.website) ? m.website : "https://" + m.website)}">Open</a></span></div>`);
+  return lines.join("") || '<div class="list-empty">No contact details yet.</div>';
+}
+
+async function memberProfile(view, id) {
+  if (!id) { view.innerHTML = '<div class="empty">No member company is linked to this login.</div>'; return; }
+  const data = await api(`members/${id}`);
+  const m = data.member;
+  const admin = isAdmin();
+  const canEdit = admin || data.own;
+  const people = splitList(m.contact_person);
+  const firstPhone = splitList(m.mobile)[0];
+  const firstEmail = splitList(m.email).find((e) => e.includes("@"));
+  const wa = waNumber(firstPhone);
+  const projects = data.pipeline || [];
+  const openMw = projects.filter((p) => !["Commissioned", "Dropped"].includes(p.stage)).reduce((s, p) => s + (Number(p.capacity_mw) || 0), 0);
+
+  view.innerHTML = `
+    <a class="back" href="#/${data.own && !admin ? "" : "members"}">${icon("back")}${data.own && !admin ? "Dashboard" : admin ? "Members" : "Member directory"}</a>
+    <div class="profile-head">
+      <div class="company-avatar">${esc(initials(m.name))}</div>
+      <div style="flex:1;min-width:260px">
+        <h1>${esc(m.name)}</h1>
+        <div class="profile-meta">${pill(m.status)}${m.registration_no ? `<span>${esc(m.registration_no)}</span>` : ""}${m.business_area ? `<span>${esc(m.business_area)}</span>` : ""}${m.tenure_start ? `<span>Member since ${fmtDate(m.tenure_start)}</span>` : ""}</div>
+      </div>
+      <div class="head-actions">
+        ${firstPhone ? `<a class="btn" href="${telHref(firstPhone)}">${icon("phone")}Call</a>` : ""}
+        ${wa ? `<a class="btn" href="https://wa.me/${wa}" target="_blank" rel="noopener">${icon("chat")}WhatsApp</a>` : ""}
+        ${firstEmail ? `<a class="btn" href="mailto:${esc(firstEmail)}">${icon("mail")}Email</a>` : ""}
+        ${canEdit ? `<button class="btn btn-primary" id="edit-member">${icon("edit")}Edit</button>` : ""}
+      </div>
+    </div>
+    <div class="layout">
+      <div class="stack">
+        <div class="card">
+          <div class="card-head"><div><h3>Authorised person to contact</h3><p class="sub">Who to talk to at ${esc(m.name)}</p></div></div>
+          ${people.length ? `<div class="contact-person"><span class="avatar">${esc(initials(people[0]))}</span><div><b>${esc(people.join(", "))}</b><span class="muted">${esc(m.designation || "Authorised representative")}</span></div></div>` : ""}
+          <div class="contact-lines">${contactLines(m)}</div>
+        </div>
+        ${(admin || data.own) ? `<div class="card">
+          <div class="card-head"><div><h3>Upcoming projects</h3><p class="sub">${projects.length ? `${num(openMw)} MW in the pipeline` : "Planned capacity counts towards RSA's pipeline"}</p></div>
+            <button class="btn btn-sm" id="add-project">${icon("plus")}Add project</button></div>
+          <div class="list">${projects.map((p) => `<a class="list-row" href="#" data-project="${p.id}">
+            <div><div class="t">${esc(p.title)}</div><div class="s">${esc([p.location, p.expected_cod ? "COD " + fmtDate(p.expected_cod) : ""].filter(Boolean).join(" · "))}</div></div>
+            <div class="r">${num(p.capacity_mw)} MW <div>${pill(p.stage)}</div></div></a>`).join("") || '<div class="list-empty">No projects added yet.</div>'}</div>
+        </div>` : ""}
+        ${admin ? `<div class="card">
+          <div class="card-head"><div><h3>Payments received</h3><p class="sub">${data.payments.length ? inr(data.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0)) + " in total" : "Fees and other payments from this member"}</p></div>
+            <button class="btn btn-sm" id="add-payment">${icon("plus")}Record payment</button></div>
+          <div class="list">${data.payments.map((p) => `<a class="list-row" href="#" data-payment="${p.id}">
+            <div><div class="t">${esc(p.stream)}</div><div class="s">${esc([fmtDate(p.received_on), p.payment_mode, p.reference].filter(Boolean).join(" · "))}</div></div>
+            <div class="r">${inr(p.amount)}</div></a>`).join("") || '<div class="list-empty">No payments recorded.</div>'}</div>
+        </div>` : ""}
+      </div>
+      <div class="stack">
+        <div class="card">
+          <div class="card-head"><div><h3>Company</h3></div></div>
+          <dl class="kv">
+            <dt>Business area</dt><dd>${esc(m.business_area || "—")}</dd>
+            <dt>City</dt><dd>${esc(m.city || "—")}</dd>
+            <dt>Operating capacity</dt><dd>${m.capacity_mw ? num(m.capacity_mw) + " MW" : "—"}</dd>
+            ${(admin || data.own) ? `<dt>GST number</dt><dd>${esc(m.gst_number || "—")}</dd>` : ""}
+          </dl>
+        </div>
+        ${(admin || data.own) ? `<div class="card">
+          <div class="card-head"><div><h3>Membership</h3><p class="sub">${admin ? "Fees go to RSA admin" : "Your membership with RSA"}</p></div>${pill(m.fee_status)}</div>
+          <dl class="kv">
+            <dt>Registration no.</dt><dd>${esc(m.registration_no || "—")}</dd>
+            <dt>Fee structure</dt><dd>${m.fee_amount ? inr(m.fee_amount) : "—"}</dd>
+            <dt>Tenure start</dt><dd>${fmtDate(m.tenure_start) || "—"}</dd>
+            <dt>Fee received</dt><dd>${fmtDate(m.fee_received_on) || "—"}</dd>
+            <dt>Valid till</dt><dd>${fmtDate(m.valid_till) || "—"}</dd>
+            ${admin && m.remarks ? `<dt>Remarks</dt><dd>${esc(m.remarks)}</dd>` : ""}
+          </dl>
+        </div>` : ""}
+        ${admin ? loginCard(data.login, m) : ""}
+      </div>
+    </div>`;
+
+  $("#edit-member")?.addEventListener("click", () => editMember(m, data.own && !admin));
+  $("#add-project")?.addEventListener("click", () => openModuleForm("pipeline", null, { member_id: m.id }));
+  $$("[data-project]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openModuleForm("pipeline", projects.find((p) => p.id === Number(a.dataset.project))); }));
+  $("#add-payment")?.addEventListener("click", () => openModuleForm("revenue", null, { member_id: m.id, payer: m.name, stream: "Membership", amount: m.fee_amount || "" }));
+  $$("[data-payment]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openModuleForm("revenue", data.payments.find((p) => p.id === Number(a.dataset.payment))); }));
+  $("#issue-access")?.addEventListener("click", async () => {
+    if (data.login && !confirm("This replaces their current password with a new one-time access code. Continue?")) return;
+    try { showAccessCode(await api(`members/${m.id}/access`, { method: "POST", body: {} })); refreshCounts(); render(); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+
+function loginCard(login, m) {
+  let status, foot;
+  if (!login) { status = '<span class="pill gray">No login yet</span>'; foot = "Create a login so this member can sign in to RSA Connect."; }
+  else if (!login.active) { status = '<span class="pill gray">Disabled</span>'; foot = "This login can't sign in."; }
+  else if (!login.has_password) { status = '<span class="pill amber">Awaiting first sign-in</span>'; foot = "They sign in with their access code, then choose a password."; }
+  else { status = '<span class="pill green">Active</span>'; foot = login.last_login_at ? `Last signed in ${fmtDate(login.last_login_at)}` : ""; }
+  return `<div class="card">
+    <div class="card-head"><div><h3>Member login</h3><p class="sub">${foot}</p></div>${status}</div>
+    <dl class="kv"><dt>Sign-in email</dt><dd>${esc(login?.email || "—")}</dd><dt>Or registration no.</dt><dd>${esc(m.registration_no || "—")}</dd></dl>
+    <div class="contact-actions"><button class="btn btn-soft" id="issue-access">${icon("key")}${login ? "Reset access code" : "Create login"}</button></div>
+  </div>`;
+}
+
+function accessMessage(c) {
+  const who = splitList(c.contact_person)[0] || c.company || "";
+  const signIn = [c.login_email, c.registration_no].filter(Boolean).join("  or  ");
+  return `Hello ${who},
+
+Your Rajasthan Solar Association member account is ready.
+
+Website: ${location.origin}
+Sign in with: ${signIn}
+One-time access code: ${c.access_code}
+
+Use the access code as your password the first time. You will then choose your own password.
+
+Regards,
+Rajasthan Solar Association`;
+}
+
+function showAccessCode(c) {
+  const msg = accessMessage(c);
+  const wa = waNumber(splitList(c.mobile)[0]);
+  openInfo(c.company ? `Access code for ${esc(c.company)}` : "Access code", `
+    <p class="muted" style="margin-top:0">Share this with ${esc(splitList(c.contact_person)[0] || "the member")}. It's shown only once. It works until they set a password, or until you reset it.</p>
+    <div class="code-box">${esc(c.access_code)}</div>
+    <textarea class="message-box" readonly>${esc(msg)}</textarea>
+    <div class="row-actions">
+      <button class="btn btn-primary" id="copy-msg">${icon("copy")}Copy message</button>
+      ${wa ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(msg)}">${icon("chat")}Send on WhatsApp</a>` : ""}
+      ${c.login_email ? `<a class="btn" href="mailto:${esc(c.login_email)}?subject=${encodeURIComponent("Your RSA member account")}&body=${encodeURIComponent(msg)}">${icon("mail")}Email</a>` : ""}
+    </div>`);
+  $("#copy-msg").addEventListener("click", () => copyText(msg));
+}
+
+function editMember(m = null, selfEdit = false) {
+  const fields = MEMBER_FIELDS.filter((f) => isAdmin() || !f.admin).filter((f) => !selfEdit || !["name", "business_area", "status"].includes(f.key));
+  openForm({
+    title: m ? (selfEdit ? "Update company details" : "Edit member") : "Add member",
+    fields, values: m || {},
+    onSave: async (data) => {
+      if (m) await api(`members/${m.id}`, { method: "PUT", body: data });
+      else {
+        const row = await api("members", { method: "POST", body: data });
+        location.hash = `#/members/${row.id}`;
+      }
+      toast(m ? "Saved" : "Member added");
+    },
+    onDelete: m && isAdmin() ? async () => {
+      if (!confirm(`Delete ${m.name}? Their login, if any, is deleted too. Payments stay in Revenue.`)) return false;
+      await api(`members/${m.id}`, { method: "DELETE" });
+      location.hash = "#/members";
+      toast("Member deleted");
+    } : null,
+  });
+}
+
+/* =========================================================== generic modules */
+async function modulePage(view, key) {
+  const mod = MODULES[key];
+  const admin = isAdmin();
+  const ui = (state.ui[key] ||= { q: "", sort: null });
+  const canAdd = admin || key === "pipeline";
+  view.innerHTML = `
+    ${pageHead({
+      icon: mod.icon, title: admin || key !== "pipeline" ? mod.label : "My projects",
+      lede: (!admin && mod.memberLede) || mod.lede,
+      actions: canAdd ? `<button class="btn btn-primary" id="add-btn">${icon("plus")}Add ${mod.singular}</button>` : "",
+    })}
+    <div class="toolbar">
+      <div class="search-box">${icon("search")}<input class="search-input" id="mod-search" type="search" placeholder="Search ${mod.label.toLowerCase()}…" value="${esc(ui.q)}"></div>
+      <span class="summary" id="mod-summary"></span>
+    </div>
+    <div id="mod-list"><div class="muted">Loading…</div></div>`;
+  $("#add-btn")?.addEventListener("click", () => openModuleForm(key));
+  $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
+  if (admin && mod.fields.some((f) => f.type === "member")) await loadMembers();
+  state.rows[key] = await api(key);
+  drawModule(key);
+}
+
+function moduleCell(mod, key, row) {
   const f = mod.fields.find((x) => x.key === key) || {};
   const v = row[key];
-  if (v === null || v === undefined || v === "") return { html: '<span style="color:var(--dim)">—</span>' };
-  if (f.type === "member") return { html: esc(memberName(v)) };
-  if (f.type === "date") return { html: esc(date(v)) };
-  if (f.type === "url") return { html: `<a href="${esc(v)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Open ↗</a>` };
-  if (f.type === "number") return { html: /₹/.test(f.label) ? inr(v) : num(v), num: true };
-  if (f.type === "select" && ["status", "stage", "payment_status"].includes(key)) return { html: `<span class="pill ${PILL[v] || ""}">${esc(v)}</span>` };
-  return { html: esc(v), wrap: String(v).length > 40 };
+  if (v === null || v === undefined || v === "") return { html: dash };
+  if (f.type === "member") return { html: `<a href="#/members/${v}" onclick="event.stopPropagation()">${esc(memberName(v) || "Member #" + v)}</a>` };
+  if (f.type === "date") return { html: esc(fmtDate(v)), cls: "nowrap" };
+  if (f.type === "url") return { html: `<a href="${esc(v)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Open ${icon("link")}</a>` };
+  if (f.type === "number") return { html: /₹/.test(f.label) ? inr(v) : num(v), cls: "num" };
+  if (["status", "stage", "payment_status", "visibility"].includes(key)) return { html: pill(v) };
+  return { html: key === mod.columns[0] ? `<span class="t">${esc(v)}</span>` : esc(v), cls: String(v).length > 40 ? "wrap" : "" };
 }
 
-function filteredRows(key) {
+function drawModule(key) {
   const mod = MODULES[key];
-  const q = state.query.trim().toLowerCase();
-  let rows = state.rows[key] || [];
-  if (q) {
-    rows = rows.filter((r) =>
-      mod.fields.some((f) => String(f.type === "member" ? memberName(r[f.key]) : r[f.key] ?? "").toLowerCase().includes(q)));
-  }
-  if (state.sort && state.sort.module === key) {
-    const { col, dir } = state.sort;
+  const ui = state.ui[key];
+  const list = $("#mod-list");
+  if (!list) return;
+  const all = state.rows[key] || [];
+  const q = ui.q.trim().toLowerCase();
+  let rows = q ? all.filter((r) => mod.fields.some((f) => String(f.type === "member" ? memberName(r[f.key]) : r[f.key] ?? "").toLowerCase().includes(q))) : all;
+  if (ui.sort) {
+    const { col, dir } = ui.sort;
     const f = mod.fields.find((x) => x.key === col) || {};
     const val = (r) => (f.type === "member" ? memberName(r[col]) : r[col]);
     rows = [...rows].sort((a, b) => {
@@ -287,179 +836,391 @@ function filteredRows(key) {
       return (f.type === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
     });
   }
-  return rows;
-}
-
-async function renderModule(view, key) {
-  const mod = MODULES[key];
-  view.innerHTML = `
-    <div class="page-head">
-      <div><h1>${mod.label}</h1><p class="lede">${mod.lede}</p></div>
-      <button class="btn btn-primary" id="add-btn">+ Add ${mod.singular}</button>
-    </div>
-    <div class="toolbar">
-      <input class="search" id="search" type="search" placeholder="Search ${mod.label.toLowerCase()}…" value="${esc(state.query)}" />
-      <span class="summary" id="summary"></span>
-    </div>
-    <div id="list"></div>`;
-  $("#add-btn").addEventListener("click", () => openForm(key));
-  $("#search").addEventListener("input", (e) => { state.query = e.target.value; drawList(key); });
-
-  try {
-    state.rows[key] = await api(key);
-  } catch (e) {
-    $("#list").innerHTML = `<div class="banner">${esc(e.message)}</div>`;
-    return;
-  }
-  drawList(key);
-}
-
-function drawList(key) {
-  const mod = MODULES[key];
-  const list = $("#list");
-  if (!list) return;
-  const all = state.rows[key] || [];
-  const rows = filteredRows(key);
-
-  let summary = `<b>${rows.length}</b> of ${all.length}`;
-  if (mod.sum) {
+  let summary = all.length ? `<b>${rows.length}</b> of ${all.length}` : "";
+  if (mod.sum && all.length) {
     const total = rows.reduce((s, r) => s + (Number(r[mod.sum.key]) || 0), 0);
-    summary += ` · ${mod.sum.label} <b>${mod.sum.fmt === "inr" ? inr(total) : num(total)}</b>`;
+    summary += ` · ${mod.sum.label} <b>${mod.sum.fmt === "inr" ? inr(total) : num(total) + " MW"}</b>`;
   }
-  $("#summary").innerHTML = all.length ? summary : "";
-
+  $("#mod-summary").innerHTML = summary;
+  const canAdd = isAdmin() || key === "pipeline";
   if (!all.length) {
-    list.innerHTML = `<div class="empty">No ${mod.label.toLowerCase()} yet. <a href="#" id="empty-add">Add the first ${mod.singular}</a>.</div>`;
-    $("#empty-add").addEventListener("click", (e) => { e.preventDefault(); openForm(key); });
+    list.innerHTML = `<div class="empty"><b>No ${mod.label.toLowerCase()} yet.</b>${canAdd ? `<div class="row-actions" style="justify-content:center"><button class="btn btn-primary" id="empty-add">${icon("plus")}Add ${mod.singular}</button></div>` : ""}</div>`;
+    $("#empty-add")?.addEventListener("click", () => openModuleForm(key));
     return;
   }
-  if (!rows.length) {
-    list.innerHTML = `<div class="empty">Nothing matches “${esc(state.query)}”.</div>`;
-    return;
-  }
-
-  const head = mod.columns.map((c) => {
-    const f = mod.fields.find((x) => x.key === c);
-    const arrow = state.sort?.module === key && state.sort.col === c ? (state.sort.dir > 0 ? " ↑" : " ↓") : "";
-    return `<th data-col="${c}" class="${f.type === "number" ? "num" : ""}">${esc(f.label.replace(/ \(.*\)$/, ""))}${arrow}</th>`;
-  }).join("");
-  const body = rows.map((r) => `<tr data-id="${r.id}">${mod.columns.map((c) => {
-    const x = cell(mod, c, r);
-    return `<td class="${x.num ? "num" : ""} ${x.wrap ? "wrap" : ""}">${x.html}</td>`;
-  }).join("")}</tr>`).join("");
-
-  list.innerHTML = `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
-  list.querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
+  if (!rows.length) { list.innerHTML = `<div class="empty">Nothing matches “${esc(ui.q)}”.</div>`; return; }
+  let columns = (!isAdmin() && mod.memberColumns) || mod.columns;
+  if (!isAdmin()) columns = columns.filter((c) => !(mod.fields.find((f) => f.key === c) || {}).admin);
+  const arrow = (c) => (ui.sort?.col === c ? (ui.sort.dir > 0 ? " ↑" : " ↓") : "");
+  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table>
+    <thead><tr>${columns.map((c) => { const f = mod.fields.find((x) => x.key === c); return `<th data-col="${c}" class="${f.type === "number" ? "num" : ""}">${esc(f.label.replace(/ \(.*\)$/, ""))}${arrow(c)}</th>`; }).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr data-id="${r.id}">${columns.map((c) => { const x = moduleCell(mod, c, r); return `<td class="${x.cls || ""}">${x.html}</td>`; }).join("")}</tr>`).join("")}</tbody>
+  </table></div></div>`;
+  $$("#mod-list th").forEach((th) => th.addEventListener("click", () => {
     const col = th.dataset.col;
-    const dir = state.sort?.module === key && state.sort.col === col ? -state.sort.dir : 1;
-    state.sort = { module: key, col, dir };
-    drawList(key);
+    ui.sort = { col, dir: ui.sort?.col === col ? -ui.sort.dir : 1 };
+    drawModule(key);
   }));
-  list.querySelectorAll("tbody tr").forEach((tr) => tr.addEventListener("click", () => {
-    openForm(key, all.find((r) => r.id === Number(tr.dataset.id)));
+  $$("#mod-list tbody tr").forEach((tr) => tr.addEventListener("click", () => {
+    const row = all.find((r) => r.id === Number(tr.dataset.id));
+    if (!isAdmin() && key === "documents") { if (row.url) window.open(row.url, "_blank", "noopener"); return; }
+    openModuleForm(key, row);
   }));
 }
 
-/* ---------- add / edit form ---------- */
+async function openModuleForm(key, row = null, prefill = {}) {
+  const mod = MODULES[key];
+  if (isAdmin() && mod.fields.some((f) => f.type === "member")) await loadMembers().catch(() => {});
+  const fields = mod.fields.filter((f) => isAdmin() || !f.admin);
+  openForm({
+    title: row ? `Edit ${mod.singular}` : `Add ${mod.singular}`,
+    fields, values: row || prefill,
+    onSave: async (data) => {
+      if (row) await api(`${key}/${row.id}`, { method: "PUT", body: data });
+      else await api(key, { method: "POST", body: data });
+      toast(row ? "Saved" : `${mod.singular[0].toUpperCase()}${mod.singular.slice(1)} added`);
+    },
+    onDelete: row ? async () => {
+      if (!confirm(`Delete “${row[mod.titleKey] || mod.singular}”? This can't be undone.`)) return false;
+      await api(`${key}/${row.id}`, { method: "DELETE" });
+      toast("Deleted");
+    } : null,
+  });
+}
+
+/* =========================================================== form dialog */
 let formCtx = null;
 
 function fieldHtml(f, value) {
   const id = "f-" + f.key;
   const req = f.required ? ' <span class="req">*</span>' : "";
-  const v = value ?? "";
+  let v = value ?? "";
+  if (f.type === "date" && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) v = /^\d{4}$/.test(v) ? `${v}-01-01` : "";
   let input;
   if (f.type === "select") {
-    input = `<select id="${id}" name="${f.key}"><option value="">—</option>${f.options.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+    const opts = [...f.options];
+    if (v && !opts.includes(v)) opts.push(v);
+    input = `<select id="${id}" name="${f.key}"><option value="">—</option>${opts.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
   } else if (f.type === "member") {
-    input = `<select id="${id}" name="${f.key}"><option value="">—</option>${state.members.map((m) => `<option value="${m.id}" ${m.id === Number(v) ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>`;
+    input = `<select id="${id}" name="${f.key}"><option value="">—</option>${state.members.map((m) => `<option value="${m.id}" ${m.id === Number(v) ? "selected" : ""}>${esc(m.name)}${m.status === "Inactive" ? " (inactive)" : ""}</option>`).join("")}</select>`;
   } else if (f.type === "textarea") {
     input = `<textarea id="${id}" name="${f.key}">${esc(v)}</textarea>`;
   } else {
-    input = `<input id="${id}" name="${f.key}" type="${f.type || "text"}" value="${esc(v)}" ${f.step ? `step="${f.step}" min="0"` : ""} ${f.required ? "required" : ""} />`;
+    const type = f.type === "number" ? "number" : f.type || "text";
+    input = `<input id="${id}" name="${f.key}" type="${type}" value="${esc(v)}" ${f.step ? `step="${f.step}" min="0"` : ""} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ""} autocomplete="off" />`;
   }
-  return `<div class="field ${f.full ? "full" : ""}"><label for="${id}">${esc(f.label)}${req}</label>${input}</div>`;
+  return `<div class="field ${f.full ? "full" : ""}"><label for="${id}">${esc(f.label)}${req}</label>${input}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
 }
 
-async function openForm(key, row = null) {
-  const mod = MODULES[key];
-  if (mod.fields.some((f) => f.type === "member")) { try { await loadMembers(); } catch {} }
-  formCtx = { key, row };
-  $("#dialog-title").textContent = row ? `Edit ${mod.singular}` : `Add ${mod.singular}`;
-  $("#form-fields").innerHTML = mod.fields.map((f) => {
+function openForm({ title, fields, values = {}, onSave, onDelete = null, saveLabel = "Save" }) {
+  formCtx = { fields, onSave, onDelete };
+  $("#dialog-title").textContent = title;
+  $("#form-fields").innerHTML = fields.map((f) => {
     const def = typeof f.default === "function" ? f.default() : f.default;
-    return fieldHtml(f, row ? row[f.key] : def);
+    return fieldHtml(f, values[f.key] ?? (Object.keys(values).length && values.id ? null : def));
   }).join("");
   $("#form-error").textContent = "";
-  $("#delete-btn").style.visibility = row ? "visible" : "hidden";
+  $("#delete-btn").hidden = !onDelete;
+  $("#save-btn").textContent = saveLabel;
   $("#dialog").showModal();
-  $("#form-fields input, #form-fields select")?.focus();
+  $("#form-fields input, #form-fields select, #form-fields textarea")?.focus();
 }
 
-async function saveForm(e) {
+$("#form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const { key, row } = formCtx;
-  const mod = MODULES[key];
+  const { fields, onSave } = formCtx;
   const data = {};
-  for (const f of mod.fields) {
-    let v = $("#form").elements[f.key].value.trim();
-    if (f.required && !v) {
-      $("#form-error").textContent = `${f.label} is required.`;
-      $("#form").elements[f.key].focus();
-      return;
-    }
+  for (const f of fields) {
+    const el = $("#form").elements[f.key];
+    let v = el.value.trim();
+    if (f.required && !v) { $("#form-error").textContent = `${f.label} is required.`; el.focus(); return; }
     if ((f.type === "number" || f.type === "member") && v !== "") v = Number(v);
     data[f.key] = v === "" ? null : v;
   }
   $("#save-btn").disabled = true;
   try {
-    if (row) await api(`${key}/${row.id}`, { method: "PUT", body: data });
-    else await api(key, { method: "POST", body: data });
+    await onSave(data);
     $("#dialog").close();
-    toast(row ? "Saved" : `${mod.singular[0].toUpperCase() + mod.singular.slice(1)} added`);
     await afterChange();
   } catch (err) {
     $("#form-error").textContent = err.message;
   } finally {
     $("#save-btn").disabled = false;
   }
-}
-
-async function deleteRow() {
-  const { key, row } = formCtx;
-  const mod = MODULES[key];
-  const name = row[mod.title] || mod.singular;
-  if (!confirm(`Delete “${name}”? This cannot be undone.`)) return;
+});
+$("#delete-btn").addEventListener("click", async () => {
   try {
-    await api(`${key}/${row.id}`, { method: "DELETE" });
+    if ((await formCtx.onDelete()) === false) return;
     $("#dialog").close();
-    toast("Deleted");
     await afterChange();
-  } catch (err) {
-    $("#form-error").textContent = err.message;
-  }
+  } catch (err) { $("#form-error").textContent = err.message; }
+});
+$$("[data-close]").forEach((b) => b.addEventListener("click", () => $("#dialog").close()));
+
+function openInfo(title, html) {
+  $("#info-title").innerHTML = title;
+  $("#info-body").innerHTML = html;
+  $("#info-dialog").showModal();
 }
+$("[data-close-info]").addEventListener("click", () => $("#info-dialog").close());
 
 async function afterChange() {
+  state.membersLoaded = false;
   await Promise.all([refreshCounts(), loadMembers().catch(() => {})]);
   render();
 }
 
-/* ---------- boot ---------- */
-async function render() {
-  const route = currentRoute();
-  renderNav();
-  const view = $("#view");
-  if (route === "dashboard") await renderDashboard(view);
-  else await renderModule(view, route);
+/* =========================================================== logins & access */
+async function accessPage(view) {
+  const ui = (state.ui.access ||= { q: "", filter: "All" });
+  view.innerHTML = `
+    ${pageHead({ icon: "shield", title: "Logins & access", lede: "Admins have full access. Members see the member directory, shared documents and their own company only.",
+      actions: `<button class="btn btn-primary" id="add-admin">${icon("plus")}Add admin</button>` })}
+    <div class="toolbar">
+      <div class="search-box">${icon("search")}<input class="search-input" id="u-search" type="search" placeholder="Search name, company, email…" value="${esc(ui.q)}"></div>
+      <div class="chips" id="u-chips"></div><span class="summary" id="u-summary"></span>
+    </div>
+    <div id="u-list"><div class="muted">Loading…</div></div>`;
+  const users = await api("users");
+  const statusOf = (u) => (!u.active ? "Disabled" : !u.has_password ? "Awaiting first sign-in" : "Active");
+  const draw = () => {
+    const q = ui.q.toLowerCase();
+    const base = users.filter((u) => !q || [u.name, u.email, u.company, u.registration_no].join(" ").toLowerCase().includes(q));
+    const groups = { All: base, Admins: base.filter((u) => u.role === "admin"), Members: base.filter((u) => u.role === "member"), "Awaiting first sign-in": base.filter((u) => statusOf(u) === "Awaiting first sign-in") };
+    $("#u-chips").innerHTML = Object.keys(groups).map((g) => `<button class="chip ${ui.filter === g ? "on" : ""}" data-g="${g}">${g}<span>${groups[g].length}</span></button>`).join("");
+    $$("#u-chips .chip").forEach((b) => b.addEventListener("click", () => { ui.filter = b.dataset.g; draw(); }));
+    const rows = groups[ui.filter];
+    $("#u-summary").innerHTML = `<b>${rows.length}</b> logins`;
+    if (!users.length) { $("#u-list").innerHTML = '<div class="empty">No logins yet.</div>'; return; }
+    $("#u-list").innerHTML = `<div class="card table-card"><div class="table-wrap"><table>
+      <thead><tr><th>Name</th><th>Company</th><th>Signs in with</th><th>Role</th><th>Status</th><th>Last sign-in</th><th class="num">Actions</th></tr></thead>
+      <tbody>${rows.map((u) => `<tr data-id="${u.id}">
+        <td><span class="t">${esc(u.name || "—")}</span></td>
+        <td class="wrap">${u.member_id ? `<a href="#/members/${u.member_id}" onclick="event.stopPropagation()">${esc(u.company || "")}</a>` : '<span class="muted">RSA secretariat</span>'}</td>
+        <td><div>${esc(u.email || "")}</div>${u.registration_no ? `<div class="s">${esc(u.registration_no)}</div>` : ""}</td>
+        <td>${u.role === "admin" ? '<span class="pill">Admin</span>' : '<span class="pill gray">Member</span>'}</td>
+        <td>${pill(statusOf(u) === "Awaiting first sign-in" ? "Pending" : statusOf(u) === "Disabled" ? "Inactive" : "Active").replace(/>(Pending|Inactive|Active)</, `>${statusOf(u)}<`)}</td>
+        <td class="nowrap">${u.last_login_at ? fmtDate(u.last_login_at) : dash}</td>
+        <td class="num nowrap">${u.id === state.user.id ? '<span class="muted small">You</span>' : `
+          <button class="btn btn-sm" data-reset="${u.id}">${icon("key")}New code</button>
+          <button class="btn btn-sm" data-toggle="${u.id}">${u.active ? "Disable" : "Enable"}</button>`}</td>
+      </tr>`).join("")}</tbody></table></div></div>`;
+    $$("#u-list tbody tr").forEach((tr) => tr.style.cursor = "default");
+    $$("[data-reset]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm("Issue a new one-time access code? Their current password stops working.")) return;
+      try { showAccessCode(await api(`users/${b.dataset.reset}/reset`, { method: "POST", body: {} })); render(); } catch (e) { toast(e.message, true); }
+    }));
+    $$("[data-toggle]").forEach((b) => b.addEventListener("click", async () => {
+      const u = users.find((x) => x.id === Number(b.dataset.toggle));
+      try { await api(`users/${u.id}`, { method: "PUT", body: { active: !u.active } }); toast(u.active ? "Login disabled" : "Login enabled"); render(); } catch (e) { toast(e.message, true); }
+    }));
+  };
+  $("#u-search").addEventListener("input", (e) => { ui.q = e.target.value; draw(); });
+  $("#add-admin").addEventListener("click", () => openForm({
+    title: "Add admin login",
+    fields: [{ key: "name", label: "Full name", required: true }, { key: "email", label: "Email", type: "email", required: true }],
+    saveLabel: "Create login",
+    onSave: async (d) => { const c = await api("users", { method: "POST", body: d }); setTimeout(() => showAccessCode({ ...c, contact_person: d.name }), 50); },
+  }));
+  draw();
 }
 
-window.addEventListener("hashchange", () => { state.query = ""; render(); $("#view").focus(); window.scrollTo(0, 0); });
-$("#form").addEventListener("submit", saveForm);
-$("#delete-btn").addEventListener("click", deleteRow);
-document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $("#dialog").close()));
+/* =========================================================== import */
+function importPage(view) {
+  view.innerHTML = `
+    ${pageHead({ icon: "upload", title: "Import members", lede: "Upload the RSA members Excel sheet (.xlsx). Members are matched by registration number, so you can re-import an updated sheet at any time." })}
+    <div class="layout">
+      <div class="stack">
+        <label class="drop" id="drop">
+          <div class="head-icon">${icon("sheet")}</div>
+          <b>Choose the members sheet</b><div class="muted">or drop it here · .xlsx</div>
+          <input type="file" id="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+        </label>
+        <div id="import-preview"></div>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <div class="card-head"><div><h3>What gets imported</h3></div></div>
+          <dl class="kv" style="grid-template-columns:1fr auto">
+            <dt>Company, address, business area</dt><dd>✓</dd>
+            <dt>Authorised person, mobile, email</dt><dd>✓</dd>
+            <dt>Fee structure, tenure, fee received, due date</dt><dd>✓</dd>
+            <dt>Status (INACTIVE → Inactive)</dt><dd>✓</dd>
+            <dt>Remarks</dt><dd>✓</dd>
+          </dl>
+          <p class="small muted" style="padding:0 20px 18px;margin:0">The sheet is read in your browser. Only the member data is sent to the RSA database, and the file itself is not stored. Capacity (MW) isn't in the sheet: add it on each member, or let members fill it in themselves.</p>
+        </div>
+      </div>
+    </div>`;
+  const input = $("#file");
+  const drop = $("#drop");
+  input.addEventListener("change", () => input.files[0] && previewImport(input.files[0]));
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0] && previewImport(e.dataTransfer.files[0]); });
+}
+
+async function previewImport(file) {
+  const out = $("#import-preview");
+  out.innerHTML = '<div class="muted">Reading…</div>';
+  let parsed;
+  try { parsed = rowsToMembers(await readFirstSheet(file)); } catch (e) { out.innerHTML = `<div class="banner">${esc(e.message)}</div>`; return; }
+  const ms = parsed.members;
+  const c = (st) => ms.filter((m) => m.status === st).length;
+  out.innerHTML = `
+    <div class="card">
+      <div class="card-head"><div><h3>${esc(file.name)}</h3><p class="sub">${ms.length} members found${parsed.skipped.length ? ` · ${parsed.skipped.length} skipped (no registration no.)` : ""}</p></div></div>
+      <div class="stats" style="padding:0 20px 16px">
+        <div class="card stat"><div class="lbl">Active</div><div class="val">${c("Active")}</div></div>
+        <div class="card stat"><div class="lbl">Pending</div><div class="val">${c("Pending")}</div></div>
+        <div class="card stat"><div class="lbl">Inactive</div><div class="val">${c("Inactive")}</div></div>
+        <div class="card stat"><div class="lbl">With email</div><div class="val">${ms.filter((m) => m.email).length}</div></div>
+      </div>
+      <div class="table-wrap" style="max-height:340px;overflow:auto;border-top:1px solid var(--line-soft)"><table>
+        <thead><tr><th>Reg. no</th><th>Company</th><th>Authorised person</th><th>Business area</th><th class="num">Fee</th><th>Valid till</th><th>Status</th></tr></thead>
+        <tbody>${ms.map((m) => `<tr style="cursor:default"><td class="nowrap s">${esc(m.registration_no)}</td><td class="wrap"><span class="t">${esc(m.name)}</span></td><td class="wrap">${esc(m.contact_person || "—")}</td><td>${esc(m.business_area || "—")}</td><td class="num">${inr(m.fee_amount)}</td><td class="nowrap">${fmtDate(m.valid_till)}</td><td>${pill(m.status)}</td></tr>`).join("")}</tbody>
+      </table></div>
+      <div class="checks" style="padding-top:16px">
+        <label><input type="checkbox" id="opt-logins" checked><span><b>Create member logins</b> for active and pending members who don't have one. You'll get a one-time access code for each to share.</span></label>
+        <label><input type="checkbox" id="opt-fees" checked><span><b>Record received fees in Revenue</b> (Membership stream), using the fee amount and the “Fees received” date. Re-importing won't add duplicates.</span></label>
+      </div>
+      <div class="contact-actions"><button class="btn btn-primary" id="do-import">${icon("upload")}Import ${ms.length} members</button></div>
+    </div>`;
+  $("#do-import").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    e.target.textContent = "Importing…";
+    try {
+      const res = await api("import/members", { method: "POST", body: { rows: ms, createLogins: $("#opt-logins").checked, recordFees: $("#opt-fees").checked } });
+      showImportResult(res);
+      state.membersLoaded = false;
+      refreshCounts();
+    } catch (err) {
+      toast(err.message, true);
+      e.target.disabled = false;
+      e.target.textContent = `Import ${ms.length} members`;
+    }
+  });
+}
+
+function credentialsCsv(creds) {
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const head = ["Registration no", "Company", "Authorised person", "Mobile", "Sign-in email", "One-time access code"];
+  const lines = creds.map((c) => [c.registration_no, c.company, c.contact_person, c.mobile, c.login_email, c.access_code].map(q).join(","));
+  return [head.map(q).join(","), ...lines].join("\r\n");
+}
+
+function showImportResult(res) {
+  const creds = res.credentials || [];
+  $("#import-preview").innerHTML = `
+    <div class="card">
+      <div class="card-head"><div><h3>Import complete</h3><p class="sub">${res.created} new · ${res.updated} updated · ${res.feesRecorded} fee payments recorded · ${creds.length} logins created</p></div><span class="pill green">Done</span></div>
+      ${creds.length ? `
+        <div style="padding:0 20px 14px"><div class="callout"><b>Download the access codes now.</b> They are shown only this once and aren't stored anywhere you can read them again. If one is lost, issue a new code from the member's page.</div></div>
+        <div class="contact-actions" style="padding-top:0"><button class="btn btn-primary" id="dl-csv">${icon("download")}Download access codes (.csv)</button><a class="btn" href="#/members">Go to members</a></div>
+        <div class="table-wrap" style="max-height:380px;overflow:auto;border-top:1px solid var(--line-soft)"><table>
+          <thead><tr><th>Company</th><th>Signs in with</th><th>Access code</th><th></th></tr></thead>
+          <tbody>${creds.map((c, i) => `<tr style="cursor:default"><td class="wrap"><span class="t">${esc(c.company)}</span><div class="s">${esc(splitList(c.contact_person)[0] || "")}</div></td>
+            <td><div>${esc(c.login_email || "—")}</div><div class="s">${esc(c.registration_no)}</div></td>
+            <td class="nowrap" style="font-family:ui-monospace,monospace;font-weight:600">${esc(c.access_code)}</td>
+            <td class="num"><button class="btn btn-sm" data-share="${i}">Share</button></td></tr>`).join("")}</tbody>
+        </table></div>` : `<div class="contact-actions"><a class="btn btn-primary" href="#/members">Go to members</a></div>`}
+    </div>`;
+  $("#dl-csv")?.addEventListener("click", () => {
+    const blob = new Blob(["﻿" + credentialsCsv(creds)], { type: "text/csv;charset=utf-8" });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `rsa-member-access-codes-${todayISO()}.csv` });
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $$("[data-share]").forEach((b) => b.addEventListener("click", () => showAccessCode(creds[Number(b.dataset.share)])));
+}
+
+/* =========================================================== global search */
+let searchTimer = null, searchSel = -1;
+const gs = $("#global-search");
+function closeSearch() { $("#search-results").hidden = true; searchSel = -1; }
+gs.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = gs.value.trim();
+  if (q.length < 2) return closeSearch();
+  searchTimer = setTimeout(async () => {
+    try {
+      const r = await api("search?q=" + encodeURIComponent(q));
+      const box = $("#search-results");
+      const LABELS = { employees: "Employees", bre26: "BRE 26", documents: "Documents", pipeline: "Pipeline" };
+      let html = "";
+      if (r.members.length) {
+        html += `<div class="grp">Members</div>` + r.members.map((m) => `<a href="#/members/${m.id}"><span><b>${esc(m.name)}</b><div class="sub">${esc([splitList(m.contact_person)[0], m.business_area].filter(Boolean).join(" · "))}</div></span><span class="sub">${esc(m.registration_no || splitList(m.mobile)[0] || "")}</span></a>`).join("");
+      }
+      const groups = {};
+      r.other.forEach((o) => (groups[o.module] ||= []).push(o));
+      for (const [mod, items] of Object.entries(groups)) {
+        html += `<div class="grp">${LABELS[mod]}</div>` + items.map((o) => `<a href="${o.url ? esc(o.url) : "#/" + mod}" ${o.url ? 'target="_blank" rel="noopener"' : ""}><span><b>${esc(o.title)}</b></span><span class="sub">${esc(o.sub || "")}</span></a>`).join("");
+      }
+      box.innerHTML = html || `<div class="none">No results for “${esc(q)}”.</div>`;
+      box.hidden = false;
+      searchSel = -1;
+    } catch {}
+  }, 180);
+});
+gs.addEventListener("keydown", (e) => {
+  const links = $$("#search-results a");
+  if (e.key === "Escape") { closeSearch(); gs.blur(); }
+  if (!links.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    searchSel = (searchSel + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length;
+    links.forEach((l, i) => l.classList.toggle("sel", i === searchSel));
+  }
+  if (e.key === "Enter") { (links[searchSel] || links[0]).click(); closeSearch(); gs.value = ""; }
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".global-search")) closeSearch();
+  else if (e.target.closest("#search-results a")) { closeSearch(); gs.value = ""; }
+  if (!e.target.closest(".user-menu")) { $("#user-dropdown").hidden = true; $("#user-btn").setAttribute("aria-expanded", "false"); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !$("#app-shell").hidden) { e.preventDefault(); gs.focus(); }
+});
+
+/* =========================================================== top bar */
+$("#user-btn").addEventListener("click", () => {
+  const dd = $("#user-dropdown");
+  dd.hidden = !dd.hidden;
+  $("#user-btn").setAttribute("aria-expanded", String(!dd.hidden));
+});
+$("#menu-password").addEventListener("click", () => {
+  $("#user-dropdown").hidden = true;
+  openForm({
+    title: "Change password",
+    fields: [
+      { key: "current", label: "Current password", type: "password", required: true, full: true },
+      { key: "password", label: "New password", type: "password", required: true, hint: "At least 8 characters." },
+      { key: "confirm", label: "Confirm new password", type: "password", required: true },
+    ],
+    saveLabel: "Change password",
+    onSave: async (d) => {
+      if (d.password !== d.confirm) throw new Error("The new passwords don't match.");
+      await api("auth/password", { method: "POST", body: { current: d.current, password: d.password } });
+      toast("Password changed");
+    },
+  });
+});
+$("#collapse-btn").addEventListener("click", () => {
+  const shell = $("#app-shell");
+  if (window.matchMedia("(max-width: 760px)").matches) shell.classList.toggle("mobile-open");
+  else shell.classList.toggle("collapsed");
+});
+
+/* =========================================================== boot */
+$("#today").textContent = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+$$(".year").forEach((el) => (el.textContent = new Date().getFullYear()));
+hydrateIcons();
 
 (async () => {
-  renderNav();
-  await Promise.all([refreshCounts(), loadMembers().catch(() => {})]);
-  render();
+  try {
+    const { user } = await api("auth/me");
+    await startSession(user);
+  } catch {
+    showLogin();
+  }
 })();

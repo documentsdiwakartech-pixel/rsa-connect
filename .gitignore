@@ -2,3 +2,9 @@ node_modules/
 .wrangler/
 .dev.vars
 .DS_Store
+
+# Never commit member data or access codes
+*.xlsx
+*.xls
+*access-codes*.csv
+backup*.sql

@@ -1,0 +1,5 @@
+# Local development only. Copy to .dev.vars (never committed).
+# In production set these as Secrets in Cloudflare Pages instead.
+ADMIN_EMAIL=admin@rsa.demo
+ADMIN_PASSWORD=RsaDemo@2026
+ADMIN_NAME=RSA Admin

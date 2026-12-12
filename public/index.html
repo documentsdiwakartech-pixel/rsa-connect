@@ -3,41 +3,129 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Rajasthan Solar Association — Member &amp; pipeline registry</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>☀️</text></svg>" />
+  <title>RSA CRM — Rajasthan Solar Association</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-sun" aria-hidden="true">☀</div>
-        <div class="brand-name">Rajasthan Solar Association</div>
-        <div class="brand-sub">Member &amp; pipeline registry</div>
+  <!-- Sign-in -->
+  <section id="login-screen" class="login" hidden>
+    <div class="login-aside">
+      <div class="login-brand">
+        <img src="/assets/rsa-mark.svg" alt="" width="34" height="34" />
+        <div><b>RSA Connect</b><span>Rajasthan Solar Association</span></div>
       </div>
-      <nav id="nav" class="nav" aria-label="Sections"></nav>
+      <div class="login-pitch">
+        <h1>One place for every member of the Rajasthan Solar Association.</h1>
+        <p>Find members and their authorised contacts, follow upcoming capacity, and keep membership records in one register, from the office or the field.</p>
+        <ul>
+          <li><span class="feat-icon" data-icon="users"></span>Member directory with authorised contact persons</li>
+          <li><span class="feat-icon" data-icon="zap"></span>Active capacity and upcoming projects across members</li>
+          <li><span class="feat-icon" data-icon="shield"></span>Members-only access managed by the RSA secretariat</li>
+        </ul>
+      </div>
+      <div class="login-foot">© <span class="year"></span> Rajasthan Solar Association</div>
+    </div>
+    <div class="login-main">
+      <form id="login-form" class="login-card" novalidate>
+        <img class="login-logo" src="/assets/rsa-logo.svg" alt="RSA — Rajasthan Solar Association" />
+        <h2>Sign in</h2>
+        <p class="muted">Use your RSA member account.</p>
+        <label for="login-id">Email or registration no.</label>
+        <input id="login-id" name="login" autocomplete="username" placeholder="name@company.com or RSA/12/2014/001" required />
+        <label for="login-pw">Password</label>
+        <div class="pw-wrap">
+          <input id="login-pw" name="password" type="password" autocomplete="current-password" required />
+          <button type="button" class="pw-toggle" aria-label="Show password" data-icon="eye"></button>
+        </div>
+        <div class="login-row"><a href="#" id="forgot-link">Forgot password?</a></div>
+        <p id="forgot-note" class="note" hidden>Ask the RSA secretariat for a new access code. Sign in with that code as your password, then choose a new password.</p>
+        <p id="login-error" class="form-error" role="alert"></p>
+        <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+        <p class="small muted center">Accounts are created by the RSA secretariat. Signing in for the first time? Use the access code you were sent as your password.</p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Choose a password after signing in with an access code -->
+  <section id="setpw-screen" class="setpw" hidden>
+    <form id="setpw-form" class="login-card raised" novalidate>
+      <img class="login-logo" src="/assets/rsa-logo.svg" alt="RSA" />
+      <h2>Choose your password</h2>
+      <p class="muted">You signed in with a one-time access code. Choose a password you'll use from now on.</p>
+      <label for="setpw-1">New password</label>
+      <input id="setpw-1" type="password" autocomplete="new-password" minlength="8" required />
+      <label for="setpw-2">Confirm password</label>
+      <input id="setpw-2" type="password" autocomplete="new-password" minlength="8" required />
+      <p id="setpw-error" class="form-error" role="alert"></p>
+      <button class="btn btn-primary btn-block" type="submit">Save password</button>
+      <p class="small muted center"><a href="#" data-logout>Sign out</a></p>
+    </form>
+  </section>
+
+  <!-- App -->
+  <div id="app-shell" class="shell" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="#/">
+        <img src="/assets/rsa-mark.svg" alt="" width="36" height="36" />
+        <div><b>Rajasthan Solar</b><span>Association CRM</span></div>
+      </a>
+      <nav id="nav" class="nav" aria-label="Main"></nav>
+      <div class="sidebar-foot">© <span class="year"></span> Rajasthan Solar Association</div>
     </aside>
-    <main id="view" class="main" tabindex="-1"></main>
+    <div class="workspace">
+      <header class="topbar">
+        <button class="icon-btn" id="collapse-btn" aria-label="Toggle menu" data-icon="panel"></button>
+        <div class="today"><span data-icon="calendar"></span><span id="today"></span></div>
+        <div class="global-search">
+          <span data-icon="search"></span>
+          <input id="global-search" type="search" placeholder="Search members, contacts, registration no…" autocomplete="off" />
+          <kbd>/</kbd>
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <a class="icon-btn bell" id="bell" href="#/" hidden aria-label="Renewals due"><span data-icon="bell"></span><span class="badge" id="bell-count"></span></a>
+        <div class="user-menu">
+          <button id="user-btn" class="user-btn" aria-haspopup="menu" aria-expanded="false">
+            <span class="avatar" id="user-avatar"></span>
+            <span class="user-text"><b id="user-name"></b><span id="user-role"></span></span>
+          </button>
+          <div id="user-dropdown" class="dropdown" role="menu" hidden>
+            <a href="#/my" id="menu-my" role="menuitem"><span data-icon="building"></span>My membership</a>
+            <button type="button" id="menu-password" role="menuitem"><span data-icon="key"></span>Change password</button>
+            <button type="button" data-logout role="menuitem"><span data-icon="logout"></span>Sign out</button>
+          </div>
+        </div>
+      </header>
+      <main id="view" class="main" tabindex="-1"></main>
+    </div>
   </div>
 
   <dialog id="dialog" class="dialog">
     <form id="form" method="dialog" novalidate>
       <header class="dialog-head">
         <h2 id="dialog-title"></h2>
-        <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
+        <button type="button" class="icon-btn" data-close aria-label="Close" data-icon="x"></button>
       </header>
       <div id="form-fields" class="form-grid"></div>
       <p id="form-error" class="form-error" role="alert"></p>
-      <footer class="dialog-foot">
+      <footer class="dialog-foot" id="dialog-foot">
         <button type="button" id="delete-btn" class="btn btn-danger">Delete</button>
         <span class="spacer"></span>
-        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="button" class="btn" data-close>Cancel</button>
         <button type="submit" class="btn btn-primary" id="save-btn">Save</button>
       </footer>
     </form>
+  </dialog>
+
+  <dialog id="info-dialog" class="dialog">
+    <header class="dialog-head">
+      <h2 id="info-title"></h2>
+      <button type="button" class="icon-btn" data-close-info aria-label="Close" data-icon="x"></button>
+    </header>
+    <div id="info-body" class="info-body"></div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

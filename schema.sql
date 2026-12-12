@@ -1,46 +1,43 @@
--- Rajasthan Solar Association — D1 database schema
--- Apply with:  npx wrangler d1 execute rsa-db --remote --file=schema.sql
--- Safe to re-run: every table is created only if missing. No demo data.
+-- Rajasthan Solar Association CRM — Cloudflare D1 schema
+-- Apply with:  npm run db:remote     (local: npm run db:local)
+-- Safe to re-run: tables are created only if missing. Contains no data.
 
+-- Member companies. Imported from the RSA members Excel sheet, then kept up to date in the app.
 CREATE TABLE IF NOT EXISTS members (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  name          TEXT NOT NULL,
-  member_type   TEXT,
-  status        TEXT DEFAULT 'Active',
-  tier          TEXT,
-  city          TEXT,
-  district      TEXT,
-  gst_number    TEXT,
-  capacity_mw   REAL DEFAULT 0,
-  email         TEXT,
-  phone         TEXT,
-  joined_on     TEXT,
-  notes         TEXT,
-  created_at    TEXT DEFAULT (datetime('now')),
-  updated_at    TEXT DEFAULT (datetime('now'))
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  registration_no  TEXT UNIQUE,              -- e.g. RSA/12/2014/001
+  name             TEXT NOT NULL,            -- company name
+  business_area    TEXT,                     -- Developer, EPC, Manufacturer, IPP ...
+  status           TEXT DEFAULT 'Active',    -- Active | Pending | Inactive
+  contact_person   TEXT,                     -- authorised person to talk to
+  designation      TEXT,
+  mobile           TEXT,
+  email            TEXT,
+  address          TEXT,
+  city             TEXT,
+  website          TEXT,
+  gst_number       TEXT,
+  capacity_mw      REAL DEFAULT 0,           -- operating capacity (MW)
+  fee_amount       REAL DEFAULT 0,           -- membership fee structure (₹)
+  tenure_start     TEXT,                     -- membership start
+  fee_received_on  TEXT,                     -- last fee received (date or year)
+  valid_till       TEXT,                     -- membership due / valid till (date or year)
+  fee_status       TEXT,                     -- Received | Pending | In process
+  remarks          TEXT,
+  created_at       TEXT DEFAULT (datetime('now')),
+  updated_at       TEXT DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS contacts (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  name          TEXT NOT NULL,
-  member_id     INTEGER REFERENCES members(id) ON DELETE SET NULL,
-  designation   TEXT,
-  phone         TEXT,
-  email         TEXT,
-  notes         TEXT,
-  created_at    TEXT DEFAULT (datetime('now')),
-  updated_at    TEXT DEFAULT (datetime('now'))
-);
-
+-- Upcoming capacity / projects in the pipeline.
 CREATE TABLE IF NOT EXISTS pipeline (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   title          TEXT NOT NULL,
   member_id      INTEGER REFERENCES members(id) ON DELETE SET NULL,
-  stage          TEXT DEFAULT 'Lead',
-  value_inr      REAL DEFAULT 0,
+  stage          TEXT DEFAULT 'Planned',     -- Planned | Under development | Under construction | Commissioned | Dropped
   capacity_mw    REAL DEFAULT 0,
-  expected_close TEXT,
-  owner          TEXT,
+  location       TEXT,
+  expected_cod   TEXT,
+  value_inr      REAL DEFAULT 0,
   notes          TEXT,
   created_at     TEXT DEFAULT (datetime('now')),
   updated_at     TEXT DEFAULT (datetime('now'))
@@ -49,7 +46,7 @@ CREATE TABLE IF NOT EXISTS pipeline (
 CREATE TABLE IF NOT EXISTS revenue (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   received_on   TEXT,
-  stream        TEXT NOT NULL,
+  stream        TEXT NOT NULL,               -- Membership | Events | Legal Cases | Other Initiative
   member_id     INTEGER REFERENCES members(id) ON DELETE SET NULL,
   payer         TEXT,
   amount        REAL NOT NULL DEFAULT 0,
@@ -67,7 +64,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   description   TEXT NOT NULL,
   paid_to       TEXT,
   amount        REAL NOT NULL DEFAULT 0,
-  status        TEXT DEFAULT 'Pending',
+  status        TEXT DEFAULT 'Pending',      -- Pending | Approved | Rejected
   approved_by   TEXT,
   notes         TEXT,
   created_at    TEXT DEFAULT (datetime('now')),
@@ -78,6 +75,7 @@ CREATE TABLE IF NOT EXISTS documents (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   title         TEXT NOT NULL,
   category      TEXT,
+  visibility    TEXT DEFAULT 'Admin only',   -- Admin only | All members
   member_id     INTEGER REFERENCES members(id) ON DELETE SET NULL,
   url           TEXT,
   doc_date      TEXT,
@@ -86,18 +84,19 @@ CREATE TABLE IF NOT EXISTS documents (
   updated_at    TEXT DEFAULT (datetime('now'))
 );
 
+-- RSA's own staff.
 CREATE TABLE IF NOT EXISTS employees (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  name          TEXT NOT NULL,
-  role          TEXT,
-  status        TEXT DEFAULT 'Active',
-  phone         TEXT,
-  email         TEXT,
-  joined_on     TEXT,
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  name           TEXT NOT NULL,
+  role           TEXT,
+  status         TEXT DEFAULT 'Active',
+  phone          TEXT,
+  email          TEXT,
+  joined_on      TEXT,
   monthly_salary REAL DEFAULT 0,
-  notes         TEXT,
-  created_at    TEXT DEFAULT (datetime('now')),
-  updated_at    TEXT DEFAULT (datetime('now'))
+  notes          TEXT,
+  created_at     TEXT DEFAULT (datetime('now')),
+  updated_at     TEXT DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS bre26 (
@@ -115,7 +114,39 @@ CREATE TABLE IF NOT EXISTS bre26 (
   updated_at     TEXT DEFAULT (datetime('now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_members_status  ON members(status);
-CREATE INDEX IF NOT EXISTS idx_pipeline_stage  ON pipeline(stage);
-CREATE INDEX IF NOT EXISTS idx_revenue_stream  ON revenue(stream);
-CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(status);
+-- Logins. role = 'admin' (full access) or 'member' (limited, tied to one member company).
+-- A new member account has no password yet: it signs in once with its one-time
+-- access code (stored only as a SHA-256 hash) and must then choose a password.
+CREATE TABLE IF NOT EXISTS users (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  name             TEXT,
+  email            TEXT UNIQUE,              -- lower-case; may be NULL for members who sign in with registration no.
+  role             TEXT NOT NULL DEFAULT 'member',
+  member_id        INTEGER UNIQUE REFERENCES members(id) ON DELETE CASCADE,
+  password_hash    TEXT,
+  invite_hash      TEXT,
+  active           INTEGER NOT NULL DEFAULT 1,
+  last_login_at    TEXT,
+  created_at       TEXT DEFAULT (datetime('now')),
+  updated_at       TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash   TEXT PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at   TEXT NOT NULL,
+  created_at   TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  login        TEXT PRIMARY KEY,
+  failures     INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_members_status   ON members(status);
+CREATE INDEX IF NOT EXISTS idx_pipeline_member  ON pipeline(member_id);
+CREATE INDEX IF NOT EXISTS idx_revenue_member   ON revenue(member_id);
+CREATE INDEX IF NOT EXISTS idx_revenue_stream   ON revenue(stream);
+CREATE INDEX IF NOT EXISTS idx_expenses_status  ON expenses(status);
+CREATE INDEX IF NOT EXISTS idx_sessions_user    ON sessions(user_id);
