@@ -1,5 +1,6 @@
 -- Rajasthan Solar Association CRM — Cloudflare D1 schema
 -- Apply with:  npm run db:remote     (local: npm run db:local)
+-- In the Cloudflare dashboard D1 Console, paste schema-console.sql instead (one line, no comments).
 -- Safe to re-run: tables are created only if missing. Contains no data.
 
 -- Member companies. Imported from the RSA members Excel sheet, then kept up to date in the app.

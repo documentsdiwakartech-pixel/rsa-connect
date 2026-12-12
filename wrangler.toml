@@ -1,11 +1,11 @@
-name = "rsa-registry"
+name = "rsa-connect"
 compatibility_date = "2026-01-01"
 pages_build_output_dir = "public"
 
-# Cloudflare D1 database. Create it with:
+# Cloudflare D1 database (rsa-db). To use a different database, create it with:
 #   npx wrangler d1 create rsa-db
 # then paste the database_id it prints below.
 [[d1_databases]]
 binding = "DB"
 database_name = "rsa-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "3f360265-1639-466e-89ea-88da757ba4cc"
