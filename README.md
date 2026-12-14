@@ -24,6 +24,8 @@ functions/              API + sign-in check
 src/auth.js             password hashing, access codes, sessions
 schema.sql              database tables (no data)
 schema-console.sql      the same, as one line for the D1 dashboard console
+src/documents.js        document folders, uploads to R2, viewing
+src/schema-upgrade.js   upgrades an existing database automatically
 ```
 
 ---
@@ -38,6 +40,18 @@ The app runs as a **Cloudflare Worker with static assets** (`src/worker.js` serv
    - **Build command:** leave empty
    - **Deploy command:** `npx wrangler deploy`
 3. Click **Deploy**. The site appears at `https://rsa-connect.<your-subdomain>.workers.dev`. Every push to `main` redeploys it.
+
+### Set up file storage (for Documents)
+
+Uploaded documents are stored in **Cloudflare R2** (free up to 10 GB). One-time setup:
+
+1. Cloudflare → **Storage & databases → R2 Object Storage** → **Get started / Purchase R2 Plan** (the free plan; Cloudflare may ask for a card but doesn't charge within the free allowance).
+2. **Create bucket** → name it exactly `rsa-documents` → **Create bucket**.
+3. Workers & Pages → `rsa-connect` → **Deployments** → retry the latest build (or push any change).
+
+Admins can then upload files or whole folders (button or drag and drop, up to 95 MB per file). They can view, rename, download and delete them, and choose **Admin only** or **All members** per file or folder. Sharing a folder shares everything inside it. PDFs, images, text, audio and video open in the built-in viewer; Word, Excel and other files download.
+
+Database changes needed for new features are applied automatically on the first request after a deploy (`src/schema-upgrade.js`).
 
 ## 2. Create the admin account
 

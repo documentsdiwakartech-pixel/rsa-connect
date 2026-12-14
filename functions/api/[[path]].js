@@ -5,6 +5,7 @@ import {
   hashPassword, verifyPassword, timingSafeEqual, createSession, sessionCookie,
   newAccessCode, hashAccessCode, sha256, readCookie, SESSION_COOKIE,
 } from "../../src/auth.js";
+import { documentsRoute, listVisible } from "../../src/documents.js";
 
 const REVENUE_STREAMS = ["Membership", "Events", "Legal Cases", "Other Initiative"];
 const CLOSED_PIPELINE = ["Commissioned", "Dropped"];
@@ -18,7 +19,7 @@ const MEMBER_PUBLIC_FIELDS = [
 const MEMBER_SELF_EDIT = ["contact_person", "designation", "mobile", "email", "address", "city", "website", "capacity_mw", "gst_number"];
 
 const ADMIN_ONLY = new Set(["revenue", "expenses", "employees", "bre26"]);
-const TABLES = new Set(["members", "pipeline", "revenue", "expenses", "documents", "employees", "bre26"]);
+const TABLES = new Set(["members", "pipeline", "revenue", "expenses", "employees", "bre26"]);
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -199,8 +200,9 @@ async function stats(db, user) {
   if (!isAdmin(user)) {
     const [mine, docs] = await Promise.all([
       user.member_id ? one("SELECT * FROM members WHERE id = ?", user.member_id) : null,
-      db.prepare(`SELECT id, title, category, url, doc_date FROM documents WHERE visibility = 'All members'
-                  ORDER BY COALESCE(doc_date, created_at) DESC LIMIT 5`).all(),
+      listVisible(db, false).then((docs) => ({
+        results: docs.filter((d) => !d.is_folder).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 5),
+      })),
     ]);
     return { ...base, myMember: mine ? memberSelfView(mine) : null, sharedDocuments: docs.results };
   }
@@ -258,12 +260,12 @@ async function counts(db, user) {
     const rows = await db.batch(names.map((t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`)));
     return Object.fromEntries(names.map((t, i) => [t, rows[i].results[0].n]));
   }
-  const [m, d, p] = await db.batch([
+  const [m, p] = await db.batch([
     db.prepare("SELECT COUNT(*) AS n FROM members WHERE status = 'Active'"),
-    db.prepare("SELECT COUNT(*) AS n FROM documents WHERE visibility = 'All members'"),
     db.prepare("SELECT COUNT(*) AS n FROM pipeline WHERE member_id = ?").bind(user.member_id || -1),
   ]);
-  return { members: m.results[0].n, documents: d.results[0].n, pipeline: p.results[0].n };
+  const docs = (await listVisible(db, false)).filter((d) => !d.is_folder).length;
+  return { members: m.results[0].n, documents: docs, pipeline: p.results[0].n };
 }
 
 async function search(db, user, q) {
@@ -283,13 +285,15 @@ async function search(db, user, q) {
     const sets = await db.batch([
       db.prepare("SELECT id, name AS title, role AS sub FROM employees WHERE name LIKE ?1 OR role LIKE ?1 OR phone LIKE ?1 LIMIT 4").bind(like),
       db.prepare("SELECT id, name AS title, participation AS sub FROM bre26 WHERE name LIKE ?1 OR contact_person LIKE ?1 LIMIT 4").bind(like),
-      db.prepare("SELECT id, title, category AS sub FROM documents WHERE title LIKE ?1 OR category LIKE ?1 LIMIT 4").bind(like),
+      db.prepare("SELECT id, title, category AS sub, is_folder, parent_id FROM documents WHERE title LIKE ?1 OR category LIKE ?1 LIMIT 4").bind(like),
       db.prepare("SELECT id, title, stage AS sub FROM pipeline WHERE title LIKE ?1 OR location LIKE ?1 LIMIT 4").bind(like),
     ]);
     ["employees", "bre26", "documents", "pipeline"].forEach((t, i) => sets[i].results.forEach((r) => other.push({ ...r, module: t })));
   } else {
-    const docs = await db.prepare("SELECT id, title, category AS sub, url FROM documents WHERE visibility = 'All members' AND title LIKE ?1 LIMIT 4").bind(like).all();
-    docs.results.forEach((r) => other.push({ ...r, module: "documents" }));
+    const ql = q.toLowerCase();
+    (await listVisible(db, false))
+      .filter((d) => d.title.toLowerCase().includes(ql)).slice(0, 4)
+      .forEach((d) => other.push({ id: d.id, title: d.title, sub: d.category, is_folder: d.is_folder, parent_id: d.parent_id, module: "documents" }));
   }
   return { members, other };
 }
@@ -500,7 +504,6 @@ async function crud(request, env, user, table, id) {
       let sql = `SELECT * FROM ${table}`;
       const args = [];
       if (!admin && table === "members") sql += " WHERE status = 'Active'";
-      if (!admin && table === "documents") sql += " WHERE visibility = 'All members'";
       if (ownPipeline) { sql += " WHERE member_id = ?"; args.push(user.member_id); }
       sql += table === "members" ? " ORDER BY name COLLATE NOCASE" : " ORDER BY created_at DESC, id DESC";
       let { results } = await db.prepare(sql).bind(...args).all();
@@ -524,7 +527,6 @@ async function crud(request, env, user, table, id) {
     if (table === "members") return json(await memberProfile(db, user, rowId));
     let sql = `SELECT * FROM ${table} WHERE id = ?`;
     const args = [rowId];
-    if (!admin && table === "documents") sql += " AND visibility = 'All members'";
     if (ownPipeline) { sql += " AND member_id = ?"; args.push(user.member_id); }
     const row = await db.prepare(sql).bind(...args).first();
     if (!row) throw new HttpError(404, "Record not found.");
@@ -582,6 +584,7 @@ export async function onRequest({ request, env, params, data }) {
     if (a === "users") return await usersRoute(request, env, user, b, c);
     if (a === "import" && b === "members" && method === "POST") return await importMembers(request, env, user);
     if (a === "members" && b && c === "access" && method === "POST") return await memberAccess(env, user, Number(b));
+    if (a === "documents") return await documentsRoute({ request, env, user, id: b, action: c, json, HttpError });
     if (TABLES.has(a) && !c) return await crud(request, env, user, a, b);
     throw new HttpError(404, "Not found");
   } catch (err) {

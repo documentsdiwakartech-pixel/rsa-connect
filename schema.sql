@@ -2,6 +2,7 @@
 -- Apply with:  npm run db:remote     (local: npm run db:local)
 -- In the Cloudflare dashboard D1 Console, paste schema-console.sql instead (one line, no comments).
 -- Safe to re-run: tables are created only if missing. Contains no data.
+-- Existing databases are upgraded automatically by src/schema-upgrade.js.
 
 -- Member companies. Imported from the RSA members Excel sheet, then kept up to date in the app.
 CREATE TABLE IF NOT EXISTS members (
@@ -82,7 +83,14 @@ CREATE TABLE IF NOT EXISTS documents (
   doc_date      TEXT,
   notes         TEXT,
   created_at    TEXT DEFAULT (datetime('now')),
-  updated_at    TEXT DEFAULT (datetime('now'))
+  updated_at    TEXT DEFAULT (datetime('now')),
+  parent_id     INTEGER,                     -- folder this item is in (NULL = top level)
+  is_folder     INTEGER NOT NULL DEFAULT 0,
+  file_name     TEXT,                        -- original uploaded file name
+  mime_type     TEXT,
+  size_bytes    INTEGER,
+  r2_key        TEXT,                        -- where the file lives in the R2 bucket
+  uploaded_by   TEXT
 );
 
 -- RSA's own staff.
@@ -151,3 +159,4 @@ CREATE INDEX IF NOT EXISTS idx_revenue_member   ON revenue(member_id);
 CREATE INDEX IF NOT EXISTS idx_revenue_stream   ON revenue(stream);
 CREATE INDEX IF NOT EXISTS idx_expenses_status  ON expenses(status);
 CREATE INDEX IF NOT EXISTS idx_sessions_user    ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_documents_parent ON documents(parent_id);

@@ -1,6 +1,7 @@
 // Every /api request except sign-in needs a valid session cookie.
 // The signed-in user is passed to the API as context.data.user.
 import { userFromRequest } from "../src/auth.js";
+import { ensureSchema } from "../src/schema-upgrade.js";
 
 const PUBLIC_API = new Set(["/api/auth/login", "/api/auth/logout"]);
 
@@ -12,18 +13,25 @@ export async function onRequest(context) {
   const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
   if (!env.DB) return new Response(JSON.stringify({ error: "D1 binding 'DB' is not configured." }), { status: 500, headers });
 
-  // Writes must be JSON: blocks cross-site form posts (CSRF) on top of SameSite cookies.
-  if (request.method !== "GET" && request.method !== "HEAD") {
+  // Writes must be JSON (or raw file bytes for uploads). Browsers can't send these types
+  // cross-site without a CORS preflight, which blocks CSRF on top of SameSite cookies.
+  // DELETE carries no body and, like PUT, always needs a CORS preflight cross-site.
+  if (["POST", "PUT", "PATCH"].includes(request.method)) {
     const type = request.headers.get("content-type") || "";
-    if (!type.includes("application/json")) {
+    const isUpload = url.pathname === "/api/documents/upload" && type.startsWith("application/octet-stream");
+    if (!type.includes("application/json") && !isUpload) {
       return new Response(JSON.stringify({ error: "Expected JSON" }), { status: 415, headers });
     }
   }
 
-  if (PUBLIC_API.has(url.pathname)) return next();
+  if (PUBLIC_API.has(url.pathname)) {
+    await ensureSchema(env.DB).catch(() => {});
+    return next();
+  }
 
   let user = null;
   try {
+    await ensureSchema(env.DB);
     user = await userFromRequest(env.DB, request);
   } catch (err) {
     const msg = String(err?.message || err);

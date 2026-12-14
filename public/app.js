@@ -38,6 +38,10 @@ const ICONS = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   back: '<path d="m12 19-7-7 7-7M19 12H5"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  folderPlus: '<path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
   clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -185,22 +189,6 @@ const MODULES = {
     ],
     columns: ["spent_on", "description", "category", "paid_to", "status", "amount"],
     sum: { key: "amount", label: "Total", fmt: "inr" },
-  },
-  documents: {
-    label: "Documents", singular: "document", icon: "folder", titleKey: "title",
-    lede: "Circulars, minutes, agreements and certificates. Choose who can see each one.",
-    memberLede: "Documents the RSA secretariat has shared with members.",
-    fields: [
-      { key: "title", label: "Title", required: true, full: true },
-      { key: "category", label: "Category", type: "select", options: ["Circular", "Minutes", "Policy", "Agreement", "Certificate", "Invoice", "Legal", "Other"] },
-      { key: "visibility", label: "Who can see it", type: "select", options: ["Admin only", "All members"], default: "Admin only" },
-      { key: "doc_date", label: "Date", type: "date" },
-      { key: "member_id", label: "Related member", type: "member" },
-      { key: "url", label: "Link (Google Drive, Dropbox…)", type: "url", full: true },
-      { key: "notes", label: "Notes", type: "textarea", full: true },
-    ],
-    columns: ["title", "category", "visibility", "doc_date", "url"],
-    memberColumns: ["title", "category", "doc_date", "url"],
   },
   employees: {
     label: "Employees", singular: "staff member", icon: "idcard", titleKey: "name",
@@ -387,7 +375,8 @@ async function render() {
     if (page === "members") return id ? await memberProfile(view, id) : await membersPage(view);
     if (page === "access" && isAdmin()) return await accessPage(view);
     if (page === "import" && isAdmin()) return importPage(view);
-    if (MODULES[page] && (isAdmin() || ["documents", "pipeline"].includes(page))) return await modulePage(view, page);
+    if (page === "documents") return await docsPage(view, id);
+    if (MODULES[page] && (isAdmin() || page === "pipeline")) return await modulePage(view, page);
     view.innerHTML = `<div class="empty">This page doesn't exist or isn't available to your account. <a href="#/">Go to the dashboard</a>.</div>`;
   } catch (e) {
     view.innerHTML = `<div class="banner">${esc(e.message)}</div>`;
@@ -492,7 +481,7 @@ async function memberDashboard(view) {
         <div class="card">
           <div class="card-head"><div><h3>Shared documents</h3><p class="sub">From the RSA secretariat</p></div><a class="btn btn-sm" href="#/documents">All documents</a></div>
           <div class="list">${s.sharedDocuments.map((d) => `
-            <a class="list-row" ${d.url ? `href="${esc(d.url)}" target="_blank" rel="noopener"` : `href="#/documents"`}><div><div class="t">${esc(d.title)}</div><div class="s">${esc(d.category || "")}</div></div>
+            <a class="list-row" href="/api/documents/${d.id}/file" target="_blank" rel="noopener"><div><div class="t">${esc(d.title)}</div><div class="s">${esc(d.category || "")}</div></div>
             <div class="r s">${fmtDate(d.doc_date)}</div></a>`).join("") || '<div class="list-empty">Nothing shared yet.</div>'}</div>
         </div>
       </div>
@@ -863,7 +852,6 @@ function drawModule(key) {
   }));
   $$("#mod-list tbody tr").forEach((tr) => tr.addEventListener("click", () => {
     const row = all.find((r) => r.id === Number(tr.dataset.id));
-    if (!isAdmin() && key === "documents") { if (row.url) window.open(row.url, "_blank", "noopener"); return; }
     openModuleForm(key, row);
   }));
 }
@@ -903,6 +891,8 @@ function fieldHtml(f, value) {
     input = `<select id="${id}" name="${f.key}"><option value="">—</option>${opts.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
   } else if (f.type === "member") {
     input = `<select id="${id}" name="${f.key}"><option value="">—</option>${state.members.map((m) => `<option value="${m.id}" ${m.id === Number(v) ? "selected" : ""}>${esc(m.name)}${m.status === "Inactive" ? " (inactive)" : ""}</option>`).join("")}</select>`;
+  } else if (f.type === "docfolder") {
+    input = `<select id="${id}" name="${f.key}"><option value="">Documents (top level)</option>${f.options.map((o) => `<option value="${o.id}" ${o.id === Number(v) ? "selected" : ""}>${esc(o.title)}</option>`).join("")}</select>`;
   } else if (f.type === "textarea") {
     input = `<textarea id="${id}" name="${f.key}">${esc(v)}</textarea>`;
   } else {
@@ -934,7 +924,7 @@ $("#form").addEventListener("submit", async (e) => {
     const el = $("#form").elements[f.key];
     let v = el.value.trim();
     if (f.required && !v) { $("#form-error").textContent = `${f.label} is required.`; el.focus(); return; }
-    if ((f.type === "number" || f.type === "member") && v !== "") v = Number(v);
+    if ((f.type === "number" || f.type === "member" || f.type === "docfolder") && v !== "") v = Number(v);
     data[f.key] = v === "" ? null : v;
   }
   $("#save-btn").disabled = true;
@@ -1134,6 +1124,306 @@ function showImportResult(res) {
   $$("[data-share]").forEach((b) => b.addEventListener("click", () => showAccessCode(creds[Number(b.dataset.share)])));
 }
 
+/* =========================================================== documents */
+const DOC_CATEGORIES = ["Circular", "Minutes", "Policy", "Agreement", "Certificate", "Invoice", "Legal", "Event", "Other"];
+const MAX_UPLOAD = 95 * 1024 * 1024;
+const extOf = (name) => (String(name || "").match(/\.([a-z0-9]{1,8})$/i) || [])[1]?.toLowerCase() || "";
+const fmtSize = (b) => (!b ? "" : b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+const fileUrl = (d, download = false) => `/api/documents/${d.id}/file${download ? "?download=1" : ""}`;
+const PREVIEW = { image: ["png", "jpg", "jpeg", "gif", "webp", "bmp"], frame: ["pdf", "txt", "csv"], video: ["mp4", "webm"], audio: ["mp3", "wav", "m4a"] };
+const previewKind = (ext) => Object.keys(PREVIEW).find((k) => PREVIEW[k].includes(ext)) || null;
+const typeLabel = (d) => (d.is_folder ? "Folder" : (extOf(d.file_name) || "file").toUpperCase());
+function docIcon(d) {
+  if (d.is_folder) return `<span class="doc-icon folder">${icon("folder")}</span>`;
+  const ext = extOf(d.file_name);
+  const cls = ext === "pdf" ? "pdf" : PREVIEW.image.includes(ext) ? "img" : ["xls", "xlsx", "csv"].includes(ext) ? "xls" : ["doc", "docx"].includes(ext) ? "doc" : "";
+  return `<span class="doc-icon ${cls}">${icon(PREVIEW.image.includes(ext) ? "image" : "file")}<em>${esc(ext.slice(0, 4))}</em></span>`;
+}
+function docLinkAttrs(o, mod) {
+  if (mod !== "documents") return `href="#/${mod}"`;
+  if (o.is_folder) return `href="#/documents/${o.id}"`;
+  if (o.id) return `href="/api/documents/${o.id}/file" target="_blank" rel="noopener"`;
+  return `href="#/documents"`;
+}
+
+async function docsPage(view, folderId) {
+  const admin = isAdmin();
+  const ui = (state.ui.docs ||= { q: "" });
+  view.innerHTML = '<div class="muted">Loading…</div>';
+  const docs = await api("documents");
+  state.docs = docs;
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  const folder = folderId ? byId.get(folderId) : null;
+  if (folderId && (!folder || !folder.is_folder)) { location.hash = "#/documents"; return; }
+
+  const trail = [];
+  for (let f = folder; f; f = f.parent_id ? byId.get(f.parent_id) : null) trail.unshift(f);
+  const crumbs = `<nav class="crumbs"><a href="#/documents">${icon("folder")}Documents</a>${trail.map((f, i) =>
+    `<span>/</span>${i === trail.length - 1 ? `<b>${esc(f.title)}</b>` : `<a href="#/documents/${f.id}">${esc(f.title)}</a>`}`).join("")}</nav>`;
+
+  view.innerHTML = `
+    ${pageHead({
+      icon: "folder", title: "Documents",
+      lede: admin ? "Upload files and folders from your computer. Choose whether each is for admins only or shared with all members." : "Documents the RSA secretariat has shared with members.",
+      actions: admin ? `<button class="btn" id="new-folder">${icon("folderPlus")}New folder</button>
+        <button class="btn" id="up-folder">${icon("folder")}Upload folder</button>
+        <button class="btn btn-primary" id="up-files">${icon("upload")}Upload files</button>` : "",
+    })}
+    ${crumbs}
+    <div class="toolbar">
+      <div class="search-box">${icon("search")}<input class="search-input" id="doc-search" type="search" placeholder="Search all documents…" value="${esc(ui.q)}"></div>
+      ${folder && admin ? `<span class="pill ${folder.visibility === "All members" ? "green" : "gray"}">${folder.visibility === "All members" ? "Shared with all members" : "Admin only"}</span>` : ""}
+      <span class="summary" id="doc-summary"></span>
+    </div>
+    <div id="doc-drop" class="doc-drop-wrap">
+      <div id="doc-list"></div>
+      ${admin ? `<div class="drop-hint">${icon("upload")}Drop files or folders here to upload${folder ? ` to <b>${esc(folder.title)}</b>` : ""}</div>` : ""}
+    </div>
+    <input type="file" id="pick-files" multiple hidden>
+    <input type="file" id="pick-folder" webkitdirectory multiple hidden>`;
+
+  const pathOf = (d) => { const parts = []; for (let p = d.parent_id ? byId.get(d.parent_id) : null; p; p = p.parent_id ? byId.get(p.parent_id) : null) parts.unshift(p.title); return parts.join(" / "); };
+
+  const draw = () => {
+    const q = ui.q.trim().toLowerCase();
+    const rows = q ? docs.filter((d) => d.title.toLowerCase().includes(q) || String(d.category || "").toLowerCase().includes(q))
+                   : docs.filter((d) => (d.parent_id || null) === (folder?.id || null));
+    const files = rows.filter((d) => !d.is_folder);
+    $("#doc-summary").innerHTML = rows.length ? `<b>${rows.filter((d) => d.is_folder).length}</b> folders · <b>${files.length}</b> files${files.length ? ` · ${fmtSize(files.reduce((s, d) => s + (d.size_bytes || 0), 0))}` : ""}` : "";
+    const list = $("#doc-list");
+    if (!rows.length) {
+      list.innerHTML = q ? `<div class="empty">Nothing matches “${esc(ui.q)}”.</div>`
+        : `<div class="empty"><b>${folder ? "This folder is empty." : admin ? "No documents yet." : "Nothing has been shared yet."}</b>${admin ? `<br>Upload files or a whole folder from your computer, or drag them here.<div class="row-actions" style="justify-content:center"><button class="btn btn-primary" id="empty-up">${icon("upload")}Upload files</button></div>` : ""}</div>`;
+      $("#empty-up")?.addEventListener("click", () => $("#pick-files").click());
+      return;
+    }
+    list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="doc-table">
+      <thead><tr><th>Name</th><th>Type</th>${admin ? "<th>Who can see it</th>" : ""}<th>Added</th><th class="num">Actions</th></tr></thead>
+      <tbody>${rows.map((d) => `<tr data-id="${d.id}">
+        <td class="wrap"><div class="doc-name">${docIcon(d)}<div><span class="t">${esc(d.title)}</span>
+          ${q && pathOf(d) ? `<div class="s">in ${esc(pathOf(d))}</div>` : d.category ? `<div class="s">${esc(d.category)}</div>` : ""}</div></div></td>
+        <td class="nowrap"><span class="s">${typeLabel(d)}${d.size_bytes ? " · " + fmtSize(d.size_bytes) : ""}</span></td>
+        ${admin ? `<td>${d.visibility === "All members" ? '<span class="pill green">All members</span>' : '<span class="pill gray">Admin only</span>'}</td>` : ""}
+        <td class="nowrap"><div>${fmtDate(d.created_at)}</div>${admin && d.uploaded_by ? `<div class="s">${esc(d.uploaded_by)}</div>` : ""}</td>
+        <td class="num nowrap"><div class="doc-actions">
+          ${d.is_folder ? `<a class="btn btn-sm" href="#/documents/${d.id}">Open</a>`
+            : `<button class="btn btn-sm" data-act="view">${icon("eye")}View</button><a class="btn btn-sm icon-only" href="${fileUrl(d, true)}" title="Download" aria-label="Download">${icon("download")}</a>`}
+          ${admin ? `<button class="btn btn-sm icon-only" data-act="rename" title="Rename" aria-label="Rename">${icon("edit")}</button>
+            <button class="btn btn-sm icon-only" data-act="details" title="Details & sharing" aria-label="Details and sharing">${icon("shield")}</button>
+            <button class="btn btn-sm icon-only danger" data-act="delete" title="Delete" aria-label="Delete">${icon("trash")}</button>` : ""}
+        </div></td></tr>`).join("")}</tbody></table></div></div>`;
+
+    $$("#doc-list tbody tr").forEach((tr) => {
+      const d = byId.get(Number(tr.dataset.id));
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest("a,button")) return;
+        if (d.is_folder) location.hash = `#/documents/${d.id}`; else viewDoc(d);
+      });
+      tr.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        ({ view: () => viewDoc(d), rename: () => renameDoc(d), details: () => editDocDetails(d), delete: () => deleteDoc(d) })[b.dataset.act]();
+      }));
+    });
+  };
+  $("#doc-search").addEventListener("input", (e) => { ui.q = e.target.value; draw(); });
+  draw();
+
+  if (!admin) return;
+  $("#new-folder").addEventListener("click", () => openForm({
+    title: folder ? `New folder in “${folder.title}”` : "New folder",
+    fields: [
+      { key: "title", label: "Folder name", required: true, full: true },
+      { key: "visibility", label: "Who can see it", type: "select", options: ["Admin only", "All members"], default: folder?.visibility || "Admin only" },
+      { key: "category", label: "Category", type: "select", options: DOC_CATEGORIES },
+    ],
+    saveLabel: "Create folder",
+    onSave: async (d) => { await api("documents", { method: "POST", body: { ...d, parent_id: folder?.id || null } }); toast("Folder created"); },
+  }));
+  $("#up-files").addEventListener("click", () => $("#pick-files").click());
+  $("#up-folder").addEventListener("click", () => $("#pick-folder").click());
+  $("#pick-files").addEventListener("change", (e) => { const f = [...e.target.files].map((file) => ({ file, path: "" })); e.target.value = ""; f.length && startUpload(f, folder); });
+  $("#pick-folder").addEventListener("change", (e) => {
+    const f = [...e.target.files].map((file) => ({ file, path: (file.webkitRelativePath || "").split("/").slice(0, -1).join("/") }));
+    e.target.value = "";
+    f.length && startUpload(f, folder);
+  });
+  const zone = $("#doc-drop");
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+  zone.addEventListener("dragleave", (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove("over"); });
+  zone.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    zone.classList.remove("over");
+    const items = await filesFromDrop(e.dataTransfer);
+    items.length && startUpload(items, folder);
+  });
+}
+
+// Reads dropped files and folders (keeping the folder structure).
+async function filesFromDrop(dt) {
+  const entries = [...(dt.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.length) return [...dt.files].map((file) => ({ file, path: "" }));
+  const out = [];
+  const walk = async (entry, path) => {
+    if (entry.isFile) {
+      out.push({ file: await new Promise((res, rej) => entry.file(res, rej)), path });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const sub = path ? `${path}/${entry.name}` : entry.name;
+      let batch;
+      do {
+        batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        for (const child of batch) await walk(child, sub);
+      } while (batch.length);
+    }
+  };
+  for (const entry of entries) await walk(entry, "");
+  return out;
+}
+
+function startUpload(items, folder) {
+  const skip = (n) => /^(\.ds_store|thumbs\.db|desktop\.ini)$/i.test(n) || n.startsWith("~$");
+  items = items.filter((i) => !skip(i.file.name));
+  const tooBig = items.filter((i) => i.file.size > MAX_UPLOAD);
+  const ok = items.filter((i) => i.file.size <= MAX_UPLOAD && i.file.size > 0);
+  const total = ok.reduce((s, i) => s + i.file.size, 0);
+  const folders = new Set(ok.map((i) => i.path).filter(Boolean));
+  openInfo(`Upload ${ok.length} file${ok.length === 1 ? "" : "s"}`, `
+    <p class="muted" style="margin-top:0">${fmtSize(total)} to <b>${esc(folder ? folder.title : "Documents")}</b>${folders.size ? ` · keeps ${new Set([...folders].map((p) => p.split("/")[0])).size} folder${folders.size > 1 ? "s" : ""} and their subfolders` : ""}.</p>
+    ${tooBig.length ? `<div class="callout" style="margin-bottom:12px">${tooBig.length} file${tooBig.length > 1 ? "s are" : " is"} over 95 MB and will be skipped: ${esc(tooBig.map((i) => i.file.name).join(", "))}</div>` : ""}
+    <div class="form-grid" style="padding:0 0 8px">
+      <div class="field"><label for="up-vis">Who can see these</label><select id="up-vis"><option ${folder?.visibility !== "All members" ? "selected" : ""}>Admin only</option><option ${folder?.visibility === "All members" ? "selected" : ""}>All members</option></select></div>
+      <div class="field"><label for="up-cat">Category</label><select id="up-cat"><option value="">—</option>${DOC_CATEGORIES.map((c) => `<option>${c}</option>`).join("")}</select></div>
+    </div>
+    <div class="up-list" id="up-list">${ok.slice(0, 200).map((i, n) => `<div class="up-row" id="up-${n}"><span class="up-name">${esc((i.path ? i.path + "/" : "") + i.file.name)}</span><span class="up-size">${fmtSize(i.file.size)}</span><div class="bar-track"><div class="bar-fill" style="width:0"></div></div></div>`).join("")}
+      ${ok.length > 200 ? `<div class="muted small">…and ${ok.length - 200} more</div>` : ""}</div>
+    <div class="row-actions"><button class="btn btn-primary" id="up-start" ${ok.length ? "" : "disabled"}>${icon("upload")}Start upload</button><button class="btn" data-up-cancel>Cancel</button></div>`);
+  $("[data-up-cancel]").addEventListener("click", () => $("#info-dialog").close());
+  $("#up-start").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    e.target.textContent = "Uploading…";
+    $("[data-up-cancel]").hidden = true;
+    const visibility = $("#up-vis").value, category = $("#up-cat").value;
+    const folderIds = new Map([["", folder?.id || null]]);
+    const ensureFolder = async (path) => {
+      if (folderIds.has(path)) return folderIds.get(path);
+      const parts = path.split("/");
+      const parentId = await ensureFolder(parts.slice(0, -1).join("/"));
+      const name = parts.at(-1);
+      const existing = (state.docs || []).find((d) => d.is_folder && d.title === name && (d.parent_id || null) === parentId);
+      const id = existing ? existing.id : (await api("documents", { method: "POST", body: { title: name, parent_id: parentId, visibility, category: category || null } })).id;
+      folderIds.set(path, id);
+      return id;
+    };
+    let done = 0, failed = 0;
+    for (const [n, item] of ok.entries()) {
+      const row = $(`#up-${n}`);
+      try {
+        const parentId = await ensureFolder(item.path);
+        await uploadOne(item.file, { parentId, visibility, category }, (p) => row && (row.querySelector(".bar-fill").style.width = `${p * 100}%`));
+        row?.classList.add("ok");
+        done++;
+      } catch (err) {
+        failed++;
+        if (row) { row.classList.add("fail"); row.querySelector(".up-size").textContent = err.message; }
+      }
+    }
+    e.target.textContent = failed ? `${done} uploaded, ${failed} failed` : "All uploaded";
+    toast(failed ? `${failed} file${failed > 1 ? "s" : ""} failed to upload` : `${done} file${done > 1 ? "s" : ""} uploaded`, !!failed);
+    refreshCounts();
+    if (!failed) setTimeout(() => $("#info-dialog").close(), 700);
+    render();
+  });
+}
+
+function uploadOne(file, { parentId, visibility, category }, onProgress) {
+  const qs = new URLSearchParams({ name: file.name, visibility });
+  if (parentId) qs.set("parent_id", parentId);
+  if (category) qs.set("category", category);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/documents/upload?" + qs);
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      xhr.status < 300 ? resolve(data) : reject(new Error(data.error || `Upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error("Network error"));
+    xhr.send(file);
+  });
+}
+
+function viewDoc(d) {
+  const ext = extOf(d.file_name);
+  const kind = previewKind(ext);
+  const src = fileUrl(d);
+  let body;
+  if (kind === "image") body = `<img src="${src}" alt="${esc(d.title)}">`;
+  else if (kind === "frame") body = `<iframe src="${src}" title="${esc(d.title)}"></iframe>`;
+  else if (kind === "video") body = `<video src="${src}" controls></video>`;
+  else if (kind === "audio") body = `<audio src="${src}" controls></audio>`;
+  else body = `<div class="no-preview">${docIcon(d)}<p><b>${esc(d.title)}</b></p><p class="muted">${ext ? `.${esc(ext)} files` : "This file type"} can't be previewed in the browser. Download it to open it on your computer.</p><a class="btn btn-primary" href="${fileUrl(d, true)}">${icon("download")}Download</a></div>`;
+  const dlg = $("#viewer");
+  $("#viewer-title").textContent = d.title;
+  $("#viewer-meta").textContent = [typeLabel(d), fmtSize(d.size_bytes), d.category, fmtDate(d.created_at)].filter(Boolean).join(" · ");
+  $("#viewer-download").href = fileUrl(d, true);
+  $("#viewer-open").href = src;
+  $("#viewer-open").hidden = !kind;
+  $("#viewer-rename").hidden = !isAdmin();
+  $("#viewer-rename").onclick = () => { dlg.close(); renameDoc(d); };
+  $("#viewer-body").innerHTML = body;
+  dlg.showModal();
+}
+$("#viewer-close").addEventListener("click", () => $("#viewer").close());
+$("#viewer").addEventListener("close", () => ($("#viewer-body").innerHTML = ""));
+
+function renameDoc(d) {
+  const ext = extOf(d.file_name);
+  openForm({
+    title: d.is_folder ? "Rename folder" : "Rename file",
+    fields: [{ key: "title", label: d.is_folder ? "Folder name" : "File name", required: true, full: true,
+      hint: !d.is_folder && ext ? `The .${ext} extension is kept when the file is downloaded.` : "" }],
+    values: { id: d.id, title: d.title },
+    saveLabel: "Rename",
+    onSave: async (data) => { await api(`documents/${d.id}`, { method: "PUT", body: { title: data.title } }); toast("Renamed"); },
+  });
+}
+
+async function editDocDetails(d) {
+  await loadMembers().catch(() => {});
+  const folders = (state.docs || []).filter((f) => f.is_folder && f.id !== d.id);
+  openForm({
+    title: d.is_folder ? "Folder details & sharing" : "File details & sharing",
+    fields: [
+      { key: "title", label: "Name", required: true, full: true },
+      { key: "visibility", label: "Who can see it", type: "select", options: ["Admin only", "All members"], hint: d.is_folder ? "Applies to everything inside this folder." : "" },
+      { key: "category", label: "Category", type: "select", options: DOC_CATEGORIES },
+      { key: "parent_id", label: "Folder", type: "docfolder", options: folders },
+      { key: "doc_date", label: "Document date", type: "date" },
+      { key: "member_id", label: "Related member", type: "member" },
+      { key: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+    values: d,
+    onSave: async (data) => { await api(`documents/${d.id}`, { method: "PUT", body: data }); toast("Saved"); },
+    onDelete: async () => deleteDoc(d, true),
+  });
+}
+
+async function deleteDoc(d, fromForm = false) {
+  const inside = d.is_folder ? (state.docs || []).filter((x) => x.parent_id === d.id).length : 0;
+  const msg = d.is_folder ? `Delete the folder “${d.title}”${inside ? " and everything inside it" : ""}? This can't be undone.` : `Delete “${d.title}”? This can't be undone.`;
+  if (!confirm(msg)) return false;
+  try {
+    await api(`documents/${d.id}`, { method: "DELETE" });
+    toast("Deleted");
+    if (!fromForm) { refreshCounts(); render(); }
+  } catch (e) {
+    if (fromForm) throw e;
+    toast(e.message, true);
+  }
+}
+
 /* =========================================================== global search */
 let searchTimer = null, searchSel = -1;
 const gs = $("#global-search");
@@ -1154,7 +1444,7 @@ gs.addEventListener("input", () => {
       const groups = {};
       r.other.forEach((o) => (groups[o.module] ||= []).push(o));
       for (const [mod, items] of Object.entries(groups)) {
-        html += `<div class="grp">${LABELS[mod]}</div>` + items.map((o) => `<a href="${o.url ? esc(o.url) : "#/" + mod}" ${o.url ? 'target="_blank" rel="noopener"' : ""}><span><b>${esc(o.title)}</b></span><span class="sub">${esc(o.sub || "")}</span></a>`).join("");
+        html += `<div class="grp">${LABELS[mod]}</div>` + items.map((o) => `<a ${docLinkAttrs(o, mod)}><span><b>${esc(o.title)}</b></span><span class="sub">${esc(o.sub || "")}</span></a>`).join("");
       }
       box.innerHTML = html || `<div class="none">No results for “${esc(q)}”.</div>`;
       box.hidden = false;
