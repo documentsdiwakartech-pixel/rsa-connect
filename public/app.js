@@ -315,7 +315,7 @@ async function startSession(user) {
 
 /* =========================================================== navigation */
 function parseRoute() {
-  const parts = location.hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   return { page: parts[0] || "dashboard", id: parts[1] ? Number(parts[1]) : null };
 }
 
@@ -1150,16 +1150,7 @@ async function docsPage(view, folderId) {
   const admin = isAdmin();
   const ui = (state.ui.docs ||= { q: "" });
   view.innerHTML = '<div class="muted">Loading…</div>';
-  const [docs, drive] = await Promise.all([api("documents"), admin ? api("drive/status").catch(() => null) : null]);
-  const canUpload = !admin || !!drive?.connected;
-  const notice = new URLSearchParams(location.hash.split("?")[1] || "");
-  if (notice.get("drive")) {
-    const msg = { connected: ["Google Drive connected"], cancelled: ["Google Drive connection was cancelled", true],
-      failed: [`Couldn't connect Google Drive${notice.get("reason") ? ": " + notice.get("reason") : ""}`, true],
-      "not-configured": ["Add the Google client ID and secret in Cloudflare first (see the steps below)", true] }[notice.get("drive")];
-    if (msg) toast(msg[0], msg[1]);
-    history.replaceState(null, "", "#/documents");
-  }
+  const docs = await api("documents");
   state.docs = docs;
   const byId = new Map(docs.map((d) => [d.id, d]));
   const folder = folderId ? byId.get(folderId) : null;
@@ -1178,7 +1169,6 @@ async function docsPage(view, folderId) {
         <button class="btn" id="up-folder">${icon("folder")}Upload folder</button>
         <button class="btn btn-primary" id="up-files">${icon("upload")}Upload files</button>` : "",
     })}
-    ${admin ? driveBanner(drive) : ""}
     ${crumbs}
     <div class="toolbar">
       <div class="search-box">${icon("search")}<input class="search-input" id="doc-search" type="search" placeholder="Search all documents…" value="${esc(ui.q)}"></div>
@@ -1187,7 +1177,7 @@ async function docsPage(view, folderId) {
     </div>
     <div id="doc-drop" class="doc-drop-wrap">
       <div id="doc-list"></div>
-      ${admin && canUpload ? `<div class="drop-hint">${icon("upload")}Drop files or folders here to upload${folder ? ` to <b>${esc(folder.title)}</b>` : ""}</div>` : ""}
+      ${admin ? `<div class="drop-hint">${icon("upload")}Drop files or folders here to upload${folder ? ` to <b>${esc(folder.title)}</b>` : ""}</div>` : ""}
     </div>
     <input type="file" id="pick-files" multiple hidden>
     <input type="file" id="pick-folder" webkitdirectory multiple hidden>`;
@@ -1203,7 +1193,7 @@ async function docsPage(view, folderId) {
     const list = $("#doc-list");
     if (!rows.length) {
       list.innerHTML = q ? `<div class="empty">Nothing matches “${esc(ui.q)}”.</div>`
-        : `<div class="empty"><b>${folder ? "This folder is empty." : admin ? "No documents yet." : "Nothing has been shared yet."}</b>${admin && canUpload ? `<br>Upload files or a whole folder from your computer, or drag them here.<div class="row-actions" style="justify-content:center"><button class="btn btn-primary" id="empty-up">${icon("upload")}Upload files</button></div>` : ""}</div>`;
+        : `<div class="empty"><b>${folder ? "This folder is empty." : admin ? "No documents yet." : "Nothing has been shared yet."}</b>${admin ? `<br>Upload files or a whole folder from your computer, or drag them here.<div class="row-actions" style="justify-content:center"><button class="btn btn-primary" id="empty-up">${icon("upload")}Upload files</button></div>` : ""}</div>`;
       $("#empty-up")?.addEventListener("click", () => $("#pick-files").click());
       return;
     }
@@ -1239,38 +1229,6 @@ async function docsPage(view, folderId) {
   draw();
 
   if (!admin) return;
-  $("#drive-connect")?.addEventListener("click", () => (location.href = "/api/drive/connect"));
-  $("#drive-copy")?.addEventListener("click", () => copyText(drive.redirectUri));
-  $("#drive-disconnect")?.addEventListener("click", async () => {
-    if (!confirm("Disconnect Google Drive? Files already in Drive stay there, but nobody can upload or open documents until it's connected again.")) return;
-    try { await api("drive/disconnect", { method: "POST", body: {} }); toast("Google Drive disconnected"); render(); } catch (e) { toast(e.message, true); }
-  });
-  if (!canUpload) {
-    ["up-files", "up-folder"].forEach((id) => { const b = $("#" + id); b.disabled = true; b.title = "Connect Google Drive first"; });
-    return wireNewFolder(folder);
-  }
-  wireNewFolder(folder);
-  wireUploads(folder);
-}
-
-function driveBanner(d) {
-  if (!d) return "";
-  if (d.connected) {
-    return `<div class="card strip drive-strip">${icon("check")}<span class="drive-text"><b>Google Drive connected</b> <span class="muted">· ${esc(d.account || "")} · files are saved in “RSA Connect Documents”</span></span>
-      ${d.folderUrl ? `<a class="btn btn-sm" href="${esc(d.folderUrl)}" target="_blank" rel="noopener">${icon("link")}Open in Google Drive</a>` : ""}
-      <button class="btn btn-sm" id="drive-disconnect">Disconnect</button></div>`;
-  }
-  if (!d.configured) {
-    return `<div class="card card-pad drive-setup"><h3>Set up Google Drive storage</h3>
-      <p class="muted">Uploaded documents are saved in the RSA Google Drive. Before connecting, add two secrets in Cloudflare (Workers &amp; Pages → rsa-connect → Settings → Variables and Secrets): <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>, from Google Cloud. The README has the steps.</p>
-      <p class="small">Authorised redirect URI to enter in Google Cloud: <code>${esc(d.redirectUri)}</code> <button class="btn btn-sm" id="drive-copy">${icon("copy")}Copy</button></p></div>`;
-  }
-  return `<div class="card card-pad drive-setup"><h3>Connect Google Drive</h3>
-    <p class="muted">Sign in with the RSA Google account (for example documentsdiwakartech@gmail.com) and allow access. RSA Connect creates a folder named “RSA Connect Documents” in its Drive and can only see the files it creates.</p>
-    <button class="btn btn-primary" id="drive-connect">${icon("link")}Connect Google Drive</button></div>`;
-}
-
-function wireNewFolder(folder) {
   $("#new-folder").addEventListener("click", () => openForm({
     title: folder ? `New folder in “${folder.title}”` : "New folder",
     fields: [
@@ -1281,9 +1239,6 @@ function wireNewFolder(folder) {
     saveLabel: "Create folder",
     onSave: async (d) => { await api("documents", { method: "POST", body: { ...d, parent_id: folder?.id || null } }); toast("Folder created"); },
   }));
-}
-
-function wireUploads(folder) {
   $("#up-files").addEventListener("click", () => $("#pick-files").click());
   $("#up-folder").addEventListener("click", () => $("#pick-folder").click());
   $("#pick-files").addEventListener("change", (e) => { const f = [...e.target.files].map((file) => ({ file, path: "" })); e.target.value = ""; f.length && startUpload(f, folder); });

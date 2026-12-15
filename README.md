@@ -24,8 +24,7 @@ functions/              API + sign-in check
 src/auth.js             password hashing, access codes, sessions
 schema.sql              database tables (no data)
 schema-console.sql      the same, as one line for the D1 dashboard console
-src/documents.js        document folders, uploads, viewing, Drive connect
-src/drive.js            Google Drive storage (OAuth + Drive API)
+src/documents.js        document folders, uploads to R2, viewing
 src/schema-upgrade.js   upgrades an existing database automatically
 ```
 
@@ -42,31 +41,13 @@ The app runs as a **Cloudflare Worker with static assets** (`src/worker.js` serv
    - **Deploy command:** `npx wrangler deploy`
 3. Click **Deploy**. The site appears at `https://rsa-connect.<your-subdomain>.workers.dev`. Every push to `main` redeploys it.
 
-### Connect Google Drive (where Documents are stored)
+### Set up file storage (for Documents)
 
-Uploaded documents are saved in Google Drive, in a folder named **RSA Connect Documents** that the app creates in the RSA Google account (for example documentsdiwakartech@gmail.com). The app gets the `drive.file` permission, so it can only see the files it creates, not the rest of that Drive.
+Uploaded documents are stored in **Cloudflare R2** (free up to 10 GB). One-time setup:
 
-**A. Google Cloud (sign in as the RSA Google account)**
-
-1. Open https://console.cloud.google.com → project picker → **New project** → name `RSA Connect` → **Create**, and select it.
-2. **APIs & Services → Library** → search **Google Drive API** → **Enable**.
-3. **Google Auth Platform** (or **APIs & Services → OAuth consent screen**) → **Get started**:
-   - App name `RSA Connect`, support email: the RSA account. Audience: **External**. Contact email: the RSA account. **Create**.
-   - **Data access → Add or remove scopes** → tick `.../auth/drive.file` → **Update** → **Save**.
-   - **Audience → Publish app → Confirm.** (While the app is in "Testing", Google expires the connection every 7 days. You can ignore the "needs verification" note: the `drive.file` scope doesn't need it, and only the admin ever signs in here.)
-4. **Clients → Create client** → type **Web application** → name `RSA Connect`.
-   - **Authorised redirect URIs → Add URI:** `https://rsa-connect.documentsdiwakartech.workers.dev/api/drive/callback` (the Documents page shows the exact address for your site).
-   - **Create**, then copy the **Client ID** and **Client secret**.
-
-**B. Cloudflare**
-
-5. Workers & Pages → `rsa-connect` → **Settings → Variables and Secrets → Add**: type **Secret**, `GOOGLE_CLIENT_ID` = the client ID; again for `GOOGLE_CLIENT_SECRET` = the client secret. **Deploy**.
-
-**C. RSA Connect**
-
-6. Sign in as admin → **Documents** → **Connect Google Drive** → choose the RSA Google account → **Continue/Allow**. The page then shows "Google Drive connected" and an **Open in Google Drive** link.
-
-Upload buttons stay off until Drive is connected. Renaming, moving or deleting a document in RSA Connect does the same in Drive (deleted items go to Drive's Bin for 30 days). Members never get Drive links: they open shared files through RSA Connect, which checks their access first. Don't rename or move files inside Drive by hand; use RSA Connect so the two stay in step.
+1. Cloudflare → **Storage & databases → R2 Object Storage** → **Get started / Purchase R2 Plan** (the free plan; Cloudflare may ask for a card but doesn't charge within the free allowance).
+2. **Create bucket** → name it exactly `rsa-documents` → **Create bucket**.
+3. Workers & Pages → `rsa-connect` → **Deployments** → retry the latest build (or push any change).
 
 Admins can then upload files or whole folders (button or drag and drop, up to 95 MB per file). They can view, rename, download and delete them, and choose **Admin only** or **All members** per file or folder. Sharing a folder shares everything inside it. PDFs, images, text, audio and video open in the built-in viewer; Word, Excel and other files download.
 
@@ -121,8 +102,6 @@ npx wrangler d1 export rsa-db --remote --output=backup.sql
 D1 can also restore to any point in the last 30 days: `npx wrangler d1 time-travel restore rsa-db --timestamp=...`.
 
 ## Notes
-
-- **Google Drive:** if the Documents page says the connection expired (for example after the Google password changed), click **Connect Google Drive** again. Changing `GOOGLE_CLIENT_SECRET` also requires reconnecting.
 
 - **Logo:** replace `public/assets/rsa-logo.svg` (sign-in page) and `public/assets/rsa-mark.svg` (sidebar icon) with the real RSA logo. Keep the same file names, or update the `<img>` paths in `index.html`.
 - **Privacy:** member names, phone numbers and emails live only in the D1 database, never in this repository. `.gitignore` blocks `.xlsx` and access-code `.csv` files. Keep the GitHub repository **private** anyway.

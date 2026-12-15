@@ -15,8 +15,10 @@ binding = "DB"
 database_name = "rsa-db"
 database_id = "3f360265-1639-466e-89ea-88da757ba4cc"
 
-# Uploaded documents are stored in Google Drive (see README "Connect Google Drive").
-# Secrets: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
+# Cloudflare R2 bucket for uploaded documents (create a bucket named rsa-documents first)
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "rsa-documents"
 
 [observability]
 enabled = true
