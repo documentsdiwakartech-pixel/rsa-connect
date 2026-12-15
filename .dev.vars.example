@@ -1,5 +1,9 @@
 # Local development only. Copy to .dev.vars (never committed).
-# In production set these as Secrets in Cloudflare Pages instead.
+# In production set these as Secrets in Cloudflare (Worker secrets) instead.
 ADMIN_EMAIL=admin@rsa.demo
 ADMIN_PASSWORD=RsaDemo@2026
 ADMIN_NAME=RSA Admin
+# Optional, to try Google Drive uploads locally (add http://localhost:8787/api/drive/callback
+# as a redirect URI on the Google OAuth client):
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=

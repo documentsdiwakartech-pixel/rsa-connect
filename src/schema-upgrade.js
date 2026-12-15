@@ -10,6 +10,7 @@ const DOCUMENT_COLUMNS = {
   size_bytes: "INTEGER",
   r2_key: "TEXT",
   uploaded_by: "TEXT",
+  drive_file_id: "TEXT",
 };
 
 let upgraded = null;
@@ -32,5 +33,6 @@ async function upgrade(db) {
     .filter(([name]) => !have.has(name))
     .map(([name, type]) => db.prepare(`ALTER TABLE documents ADD COLUMN ${name} ${type}`));
   steps.push(db.prepare("CREATE INDEX IF NOT EXISTS idx_documents_parent ON documents(parent_id)"));
+  steps.push(db.prepare("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)"));
   await db.batch(steps);
 }

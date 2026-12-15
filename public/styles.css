@@ -339,3 +339,15 @@ td.nowrap { white-space: nowrap; }
   .bar-row { grid-template-columns: 110px 1fr 36px; }
   .viewer-actions .btn:not(.btn-primary) { display: none; }
 }
+
+/* Google Drive connection */
+.drive-strip { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 14px; color: #166534; background: #f0fdf4; border-color: #bbf7d0; flex-wrap: wrap; }
+.drive-strip svg { width: 18px; height: 18px; flex: none; }
+.drive-strip .spacer { flex: 1; }
+.drive-setup { margin-bottom: 14px; border-color: #fed7aa; background: #fff7ed; }
+.drive-setup h3 { margin: 0 0 6px; font-size: 15px; }
+.drive-setup p { margin: 0 0 10px; }
+.drive-setup code { background: #fff; border: 1px solid #fed7aa; border-radius: 6px; padding: 2px 6px; font-size: 12px; word-break: break-all; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.drive-strip .btn { margin-left: 0; }
+.drive-strip .drive-text { flex: 1 1 260px; min-width: 0; }

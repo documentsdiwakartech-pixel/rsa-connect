@@ -89,8 +89,16 @@ CREATE TABLE IF NOT EXISTS documents (
   file_name     TEXT,                        -- original uploaded file name
   mime_type     TEXT,
   size_bytes    INTEGER,
-  r2_key        TEXT,                        -- where the file lives in the R2 bucket
-  uploaded_by   TEXT
+  r2_key        TEXT,                        -- unused (earlier R2 storage)
+  uploaded_by   TEXT,
+  drive_file_id TEXT                         -- the file or folder in Google Drive
+);
+
+-- App settings, e.g. the encrypted Google Drive connection.
+CREATE TABLE IF NOT EXISTS settings (
+  key          TEXT PRIMARY KEY,
+  value        TEXT,
+  updated_at   TEXT
 );
 
 -- RSA's own staff.

@@ -5,7 +5,8 @@ import {
   hashPassword, verifyPassword, timingSafeEqual, createSession, sessionCookie,
   newAccessCode, hashAccessCode, sha256, readCookie, SESSION_COOKIE,
 } from "../../src/auth.js";
-import { documentsRoute, listVisible } from "../../src/documents.js";
+import { documentsRoute, driveRoute, listVisible } from "../../src/documents.js";
+import { DriveError } from "../../src/drive.js";
 
 const REVENUE_STREAMS = ["Membership", "Events", "Legal Cases", "Other Initiative"];
 const CLOSED_PIPELINE = ["Commissioned", "Dropped"];
@@ -585,10 +586,11 @@ export async function onRequest({ request, env, params, data }) {
     if (a === "import" && b === "members" && method === "POST") return await importMembers(request, env, user);
     if (a === "members" && b && c === "access" && method === "POST") return await memberAccess(env, user, Number(b));
     if (a === "documents") return await documentsRoute({ request, env, user, id: b, action: c, json, HttpError });
+    if (a === "drive" && !c) return await driveRoute({ request, env, user, action: b, json, HttpError });
     if (TABLES.has(a) && !c) return await crud(request, env, user, a, b);
     throw new HttpError(404, "Not found");
   } catch (err) {
-    if (err instanceof HttpError) return json({ error: err.message }, err.status);
+    if (err instanceof HttpError || err instanceof DriveError) return json({ error: err.message }, err.status);
     const msg = String(err?.message || err);
     if (/no such table/i.test(msg)) return json({ error: "Database tables are missing. Run schema.sql (see README)." }, 500);
     if (/UNIQUE constraint failed: members.registration_no/i.test(msg)) return json({ error: "Another member already has this registration number." }, 409);
