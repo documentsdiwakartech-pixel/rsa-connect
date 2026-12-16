@@ -43,6 +43,11 @@ const ICONS = {
   trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
   clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  store: '<path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M2 7h20v3a2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0Z"/>',
+  flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 const hydrateIcons = (root = document) =>
@@ -115,6 +120,7 @@ const PILL = {
   Pending: "amber", "In process": "amber", Partial: "amber", "Under construction": "amber",
   Inactive: "gray", Left: "gray", Dropped: "gray", Complimentary: "gray", "Admin only": "gray",
   Rejected: "red",
+  Booked: "green", Confirmed: "green", Vacant: "gray", Reserved: "amber", Invited: "amber", Blocked: "red", Declined: "red",
 };
 const pill = (v) => (v ? `<span class="pill ${PILL[v] || ""}">${esc(v)}</span>` : dash);
 
@@ -223,6 +229,78 @@ const MODULES = {
     columns: ["name", "participation", "contact_person", "phone", "payment_status", "amount"],
     sum: { key: "amount", label: "Total", fmt: "inr" },
   },
+  bre_stalls: {
+    label: "Stalls", singular: "stall", icon: "store", titleKey: "stall_no", filterKey: "status",
+    fields: [
+      { key: "stall_no", label: "Stall no.", required: true, placeholder: "e.g. A12" },
+      { key: "zone", label: "Hall / zone", placeholder: "e.g. Hall A" },
+      { key: "size", label: "Size", placeholder: "e.g. 3m × 3m" },
+      { key: "status", label: "Status", type: "select", options: ["Vacant", "Booked", "Reserved", "Blocked"], default: "Vacant" },
+      { key: "booked_by", label: "Booked by (company)", full: true },
+      { key: "member_id", label: "RSA member (if any)", type: "member" },
+      { key: "contact_person", label: "Contact person" },
+      { key: "phone", label: "Phone", type: "tel" },
+      { key: "amount", label: "Amount (₹)", type: "number", step: "1" },
+      { key: "payment_status", label: "Payment", type: "select", options: ["Pending", "Partial", "Paid", "Complimentary"] },
+      { key: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+    columns: ["stall_no", "zone", "size", "status", "booked_by", "contact_person", "payment_status", "amount"],
+    sum: { key: "amount", label: "Amount", fmt: "inr" },
+  },
+  bre_speakers: {
+    label: "Panel speakers", singular: "speaker", icon: "mic", titleKey: "name",
+    fields: [
+      { key: "name", label: "Full name", required: true },
+      { key: "designation", label: "Designation" },
+      { key: "organisation", label: "Organisation", full: true },
+      { key: "panel", label: "Panel / topic", full: true },
+      { key: "day", label: "Day", type: "select", options: ["Day 1", "Day 2", "Day 3"] },
+      { key: "status", label: "Status", type: "select", options: ["Invited", "Confirmed", "Declined"], default: "Invited" },
+      { key: "phone", label: "Phone", type: "tel" },
+      { key: "email", label: "Email", type: "email" },
+      { key: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+    columns: ["name", "designation", "organisation", "panel", "day", "status"],
+  },
+  bre_sessions: {
+    label: "Agenda", singular: "agenda item", icon: "calendar", titleKey: "title",
+    fields: [
+      { key: "title", label: "Topic / activity", required: true, full: true },
+      { key: "venue", label: "Venue", type: "select", options: ["Panel discussion", "Activity Hall-1", "Activity Hall-2"], required: true },
+      { key: "day", label: "Day", type: "select", options: ["Day 1", "Day 2", "Day 3"], required: true },
+      { key: "start_time", label: "Starts", type: "time" },
+      { key: "end_time", label: "Ends", type: "time" },
+      { key: "moderator", label: "Moderator / in charge", full: true },
+      { key: "speakers", label: "Speakers / panelists", type: "textarea", full: true, hint: "One per line, or separated by commas" },
+      { key: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+    columns: ["day", "start_time", "title", "moderator"],
+  },
+  bre_team: {
+    label: "Coordination team", singular: "team member", icon: "users", titleKey: "name",
+    fields: [
+      { key: "name", label: "Full name", required: true },
+      { key: "responsibility", label: "Responsibility", placeholder: "e.g. Stall allotment" },
+      { key: "area", label: "Area / duty", placeholder: "e.g. Activity Hall-1, Registration desk" },
+      { key: "phone", label: "Phone", type: "tel" },
+      { key: "email", label: "Email", type: "email" },
+      { key: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+    columns: ["name", "responsibility", "area", "phone", "email"],
+  },
+  bre_guests: {
+    label: "Lamp lighting guests", singular: "guest", icon: "flame", titleKey: "name",
+    fields: [
+      { key: "name", label: "Full name", required: true },
+      { key: "designation", label: "Designation", required: true },
+      { key: "organisation", label: "Organisation / department", full: true },
+      { key: "status", label: "Status", type: "select", options: ["Invited", "Confirmed", "Declined"], default: "Invited" },
+      { key: "sort_order", label: "Order on stage", type: "number", step: "1", hint: "1 = first" },
+      { key: "phone", label: "Phone", type: "tel" },
+      { key: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+    columns: ["sort_order", "name", "designation", "organisation", "status"],
+  },
 };
 
 /* =========================================================== state */
@@ -316,7 +394,7 @@ async function startSession(user) {
 /* =========================================================== navigation */
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  return { page: parts[0] || "dashboard", id: parts[1] ? Number(parts[1]) : null };
+  return { page: parts[0] || "dashboard", id: parts[1] ? Number(parts[1]) : null, sub: parts[1] || null };
 }
 
 function navItems() {
@@ -366,7 +444,7 @@ function pageHead({ icon: ic, title, lede, actions = "" }) {
 async function render() {
   if (!state.user) return;
   renderNav();
-  const { page, id } = parseRoute();
+  const { page, id, sub } = parseRoute();
   const view = $("#view");
   closeSearch();
   try {
@@ -376,6 +454,7 @@ async function render() {
     if (page === "access" && isAdmin()) return await accessPage(view);
     if (page === "import" && isAdmin()) return importPage(view);
     if (page === "documents") return await docsPage(view, id);
+    if (page === "bre26" && isAdmin()) return await brePage(view, sub);
     if (MODULES[page] && (isAdmin() || page === "pipeline")) return await modulePage(view, page);
     view.innerHTML = `<div class="empty">This page doesn't exist or isn't available to your account. <a href="#/">Go to the dashboard</a>.</div>`;
   } catch (e) {
@@ -813,7 +892,8 @@ function drawModule(key) {
   if (!list) return;
   const all = state.rows[key] || [];
   const q = ui.q.trim().toLowerCase();
-  let rows = q ? all.filter((r) => mod.fields.some((f) => String(f.type === "member" ? memberName(r[f.key]) : r[f.key] ?? "").toLowerCase().includes(q))) : all;
+  let rows = ui.only && mod.filterKey ? all.filter((r) => r[mod.filterKey] === ui.only) : all;
+  if (q) rows = rows.filter((r) => mod.fields.some((f) => String(f.type === "member" ? memberName(r[f.key]) : r[f.key] ?? "").toLowerCase().includes(q)));
   if (ui.sort) {
     const { col, dir } = ui.sort;
     const f = mod.fields.find((x) => x.key === col) || {};
@@ -826,18 +906,19 @@ function drawModule(key) {
     });
   }
   let summary = all.length ? `<b>${rows.length}</b> of ${all.length}` : "";
+  const summaryEl = $("#mod-summary");
   if (mod.sum && all.length) {
     const total = rows.reduce((s, r) => s + (Number(r[mod.sum.key]) || 0), 0);
     summary += ` · ${mod.sum.label} <b>${mod.sum.fmt === "inr" ? inr(total) : num(total) + " MW"}</b>`;
   }
-  $("#mod-summary").innerHTML = summary;
+  if (summaryEl) summaryEl.innerHTML = summary;
   const canAdd = isAdmin() || key === "pipeline";
   if (!all.length) {
     list.innerHTML = `<div class="empty"><b>No ${mod.label.toLowerCase()} yet.</b>${canAdd ? `<div class="row-actions" style="justify-content:center"><button class="btn btn-primary" id="empty-add">${icon("plus")}Add ${mod.singular}</button></div>` : ""}</div>`;
     $("#empty-add")?.addEventListener("click", () => openModuleForm(key));
     return;
   }
-  if (!rows.length) { list.innerHTML = `<div class="empty">Nothing matches “${esc(ui.q)}”.</div>`; return; }
+  if (!rows.length) { list.innerHTML = `<div class="empty">${ui.q ? `Nothing matches “${esc(ui.q)}”.` : "Nothing to show here."}</div>`; return; }
   let columns = (!isAdmin() && mod.memberColumns) || mod.columns;
   if (!isAdmin()) columns = columns.filter((c) => !(mod.fields.find((f) => f.key === c) || {}).admin);
   const arrow = (c) => (ui.sort?.col === c ? (ui.sort.dir > 0 ? " ↑" : " ↓") : "");
@@ -874,6 +955,243 @@ async function openModuleForm(key, row = null, prefill = {}) {
       toast("Deleted");
     } : null,
   });
+}
+
+/* =========================================================== BRE 26 */
+const BRE_TABS = [
+  ["overview", "Overview", "grid"],
+  ["stalls", "Stalls", "store"],
+  ["speakers", "Panel speakers", "mic"],
+  ["panel", "Panel discussion agenda", "chat"],
+  ["hall1", "Activity Hall-1", "calendar"],
+  ["hall2", "Activity Hall-2", "calendar"],
+  ["team", "Coordination team", "users"],
+  ["guests", "Lamp lighting guests", "flame"],
+  ["participants", "Participants & sponsors", "ticket"],
+];
+const BRE_VENUES = { panel: "Panel discussion", hall1: "Activity Hall-1", hall2: "Activity Hall-2" };
+const BRE_DAYS = ["Day 1", "Day 2", "Day 3"];
+const STALL_STATUSES = ["Booked", "Vacant", "Reserved", "Blocked"];
+const PHOTO_MAX = 5 * 1024 * 1024;
+const PHOTO_OK = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+async function brePage(view, tab) {
+  if (!BRE_TABS.some(([k]) => k === tab)) tab = "overview";
+  const [, label] = BRE_TABS.find(([k]) => k === tab);
+  view.innerHTML = `
+    ${pageHead({ icon: "ticket", title: "BRE 26", lede: "Stalls, speakers, agenda, team and guests for BRE 2026." , actions: tab === "overview" ? "" : `<button class="btn" id="bre-print">${icon("printer")}Print</button>` })}
+    <nav class="tabs bre-tabs" aria-label="BRE 26 sections">${BRE_TABS.map(([k, l, ic]) =>
+      `<a href="#/bre26/${k}" class="${k === tab ? "active" : ""}" ${k === tab ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>
+    <div id="bre-body" data-print-title="BRE 26 · ${esc(label)}"><div class="muted">Loading…</div></div>`;
+  $("#bre-print")?.addEventListener("click", () => window.print());
+  const body = $("#bre-body");
+  if (tab === "overview") return breOverview(body);
+  if (tab === "stalls") return breStalls(body);
+  if (tab === "speakers") return brePeople(body, "bre_speakers");
+  if (tab === "guests") return brePeople(body, "bre_guests");
+  if (BRE_VENUES[tab]) return breAgenda(body, BRE_VENUES[tab]);
+  return breTable(body, tab === "team" ? "bre_team" : "bre26");
+}
+
+// Plain searchable table (coordination team, participants), reusing the module table.
+async function breTable(body, key, extraTools = "") {
+  const mod = MODULES[key];
+  const ui = (state.ui[key] ||= { q: "", sort: null });
+  body.innerHTML = `
+    <div class="toolbar">
+      <div class="search-box">${icon("search")}<input class="search-input" id="mod-search" type="search" placeholder="Search ${mod.label.toLowerCase()}…" value="${esc(ui.q)}"></div>
+      <span class="summary" id="mod-summary"></span>
+      <span class="spacer"></span>${extraTools}
+      <button class="btn btn-primary" id="bre-add">${icon("plus")}Add ${mod.singular}</button>
+    </div>
+    <div id="mod-list"><div class="muted">Loading…</div></div>`;
+  $("#bre-add").addEventListener("click", () => openModuleForm(key));
+  $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
+  if (mod.fields.some((f) => f.type === "member")) await loadMembers();
+  state.rows[key] = await api(key);
+  drawModule(key);
+}
+
+async function breOverview(body) {
+  const [stalls, speakers, sessions, team, guests, parts] = await Promise.all(
+    ["bre_stalls", "bre_speakers", "bre_sessions", "bre_team", "bre_guests", "bre26"].map((k) => api(k)));
+  const by = (rows, k, v) => rows.filter((r) => r[k] === v).length;
+  const booked = stalls.filter((r) => r.status === "Booked");
+  const collected = booked.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const venueCount = (v) => sessions.filter((r) => r.venue === v).length;
+  body.innerHTML = `
+    <div class="stats">
+      ${stat("store", "Total stalls", num(stalls.length, 0), `${by(stalls, "status", "Reserved")} reserved · ${by(stalls, "status", "Blocked")} blocked`)}
+      ${stat("check", "Stalls booked", num(booked.length, 0), `Booking value ${inr(collected)}`, "good")}
+      ${stat("store", "Vacant stalls", num(by(stalls, "status", "Vacant"), 0), stalls.length ? `${Math.round((by(stalls, "status", "Vacant") / stalls.length) * 100)}% still available` : "Add stalls on the Stalls tab")}
+      ${stat("mic", "Panel speakers", num(speakers.length, 0), `${by(speakers, "status", "Confirmed")} confirmed`)}
+    </div>
+    <div class="stats">
+      ${stat("chat", "Panel discussions", num(venueCount("Panel discussion"), 0), BRE_DAYS.map((d) => `${d}: ${sessions.filter((r) => r.venue === "Panel discussion" && r.day === d).length}`).join(" · "))}
+      ${stat("calendar", "Activity Hall-1", num(venueCount("Activity Hall-1"), 0), BRE_DAYS.map((d) => `${d}: ${sessions.filter((r) => r.venue === "Activity Hall-1" && r.day === d).length}`).join(" · "))}
+      ${stat("calendar", "Activity Hall-2", num(venueCount("Activity Hall-2"), 0), BRE_DAYS.map((d) => `${d}: ${sessions.filter((r) => r.venue === "Activity Hall-2" && r.day === d).length}`).join(" · "))}
+      ${stat("users", "Team & guests", `${num(team.length, 0)} · ${num(guests.length, 0)}`, `${team.length} coordinators · ${guests.length} lamp lighting guests · ${parts.length} participants`)}
+    </div>
+    <div class="card card-pad">
+      <div class="card-title-row"><h3>Stall map</h3>${stallLegend(stalls)}<a class="btn btn-sm" href="#/bre26/stalls">Manage stalls</a></div>
+      ${stalls.length ? stallGrid(stalls) : `<div class="empty">No stalls yet. <a href="#/bre26/stalls">Add stalls</a> to see which are booked and which are vacant.</div>`}
+    </div>`;
+  bindStallGrid(stalls);
+}
+
+function stallLegend(stalls) {
+  return `<div class="legend">${STALL_STATUSES.map((st) => `<span><i class="sw st-${st.toLowerCase()}"></i>${st} <b>${stalls.filter((r) => r.status === st).length}</b></span>`).join("")}</div>`;
+}
+function stallGrid(stalls) {
+  const zones = {};
+  stalls.forEach((r) => (zones[r.zone || ""] ||= []).push(r));
+  return Object.entries(zones).map(([zone, rows]) => `
+    ${Object.keys(zones).length > 1 || zone ? `<div class="zone-name">${esc(zone || "No zone")}</div>` : ""}
+    <div class="stall-grid">${rows.map((r) => `<button type="button" class="stall st-${String(r.status || "vacant").toLowerCase()}" data-stall="${r.id}"
+      title="Stall ${esc(r.stall_no)} · ${esc(r.status || "Vacant")}${r.booked_by ? " · " + esc(r.booked_by) : ""}">${esc(r.stall_no)}</button>`).join("")}</div>`).join("");
+}
+function bindStallGrid(stalls) {
+  $$("[data-stall]").forEach((b) => b.addEventListener("click", () => openModuleForm("bre_stalls", stalls.find((r) => r.id === Number(b.dataset.stall)))));
+}
+
+async function breStalls(body) {
+  const key = "bre_stalls";
+  const ui = (state.ui[key] ||= { q: "", sort: null, only: "" });
+  await loadMembers();
+  state.rows[key] = await api(key);
+  const all = state.rows[key];
+  const chip = (v, l) => `<button type="button" class="chip ${ui.only === v ? "on" : ""}" data-only="${v}">${l}<span>${v ? all.filter((r) => r.status === v).length : all.length}</span></button>`;
+  body.innerHTML = `
+    <div class="card card-pad stall-card">
+      <div class="card-title-row"><h3>Stall map</h3>${stallLegend(all)}
+        <span class="spacer"></span><button class="btn btn-sm no-print" id="stall-bulk">${icon("plus")}Add stalls</button>
+        <button class="btn btn-sm btn-primary no-print" id="bre-add">${icon("plus")}Add one stall</button></div>
+      ${all.length ? stallGrid(all) : `<div class="empty"><b>No stalls yet.</b><br>Use <b>Add stalls</b> to create them in one go (for example A1 to A40), then mark each one as booked.</div>`}
+    </div>
+    <div class="toolbar">
+      <div class="chips">${chip("", "All")}${STALL_STATUSES.map((st) => chip(st, st)).join("")}</div>
+      <div class="search-box">${icon("search")}<input class="search-input" id="mod-search" type="search" placeholder="Search stall no., company…" value="${esc(ui.q)}"></div>
+      <span class="summary" id="mod-summary"></span>
+    </div>
+    <div id="mod-list"></div>`;
+  bindStallGrid(all);
+  $$("[data-only]").forEach((b) => b.addEventListener("click", () => { ui.only = b.dataset.only; breStalls(body); }));
+  $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
+  $("#bre-add").addEventListener("click", () => openModuleForm(key));
+  $("#stall-bulk").addEventListener("click", () => openForm({
+    title: "Add stalls",
+    fields: [
+      { key: "prefix", label: "Stall number prefix", placeholder: "e.g. A", hint: "Leave empty for plain numbers" },
+      { key: "zone", label: "Hall / zone", placeholder: "e.g. Hall A" },
+      { key: "from", label: "From number", type: "number", step: "1", required: true, default: "1" },
+      { key: "to", label: "To number", type: "number", step: "1", required: true },
+      { key: "size", label: "Size", placeholder: "e.g. 3m × 3m", full: true },
+    ],
+    saveLabel: "Add stalls",
+    onSave: async (d) => {
+      const r = await api("bre_stalls/bulk", { method: "POST", body: d });
+      toast(`${r.added} stall${r.added === 1 ? "" : "s"} added${r.skipped ? ` · ${r.skipped} already existed` : ""}`);
+    },
+  }));
+  drawModule(key);
+}
+
+async function breAgenda(body, venue) {
+  const sessions = (await api("bre_sessions")).filter((r) => r.venue === venue);
+  const time = (t) => (t ? fmtTime(t) : "");
+  body.innerHTML = `<div class="agenda">${BRE_DAYS.map((day) => {
+    const rows = sessions.filter((r) => r.day === day);
+    return `<section class="card agenda-day">
+      <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "item" : "items"}</span>
+        <button class="btn btn-sm no-print" data-add-day="${day}">${icon("plus")}Add</button></header>
+      ${rows.length ? rows.map((r) => `<button type="button" class="slot" data-session="${r.id}">
+          <span class="slot-time">${r.start_time ? `${time(r.start_time)}${r.end_time ? `<br><span class="muted">${time(r.end_time)}</span>` : ""}` : '<span class="muted">Time TBD</span>'}</span>
+          <span class="slot-body"><b>${esc(r.title)}</b>
+            ${r.moderator ? `<span class="small">${venue === "Panel discussion" ? "Moderator" : "In charge"}: ${esc(r.moderator)}</span>` : ""}
+            ${r.speakers ? `<span class="small muted">${esc(String(r.speakers).split(/\s*[\n,;]\s*/).filter(Boolean).join(", "))}</span>` : ""}
+            ${r.notes ? `<span class="small muted">${esc(r.notes)}</span>` : ""}</span>
+        </button>`).join("") : `<div class="empty small">Nothing planned yet.</div>`}
+    </section>`;
+  }).join("")}</div>`;
+  $$("[data-add-day]").forEach((b) => b.addEventListener("click", () => openModuleForm("bre_sessions", null, { venue, day: b.dataset.addDay })));
+  $$("[data-session]").forEach((b) => b.addEventListener("click", () => openModuleForm("bre_sessions", sessions.find((r) => r.id === Number(b.dataset.session)))));
+}
+
+function fmtTime(t) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(t);
+  if (!m) return esc(t);
+  const h = Number(m[1]);
+  return `${((h + 11) % 12) + 1}:${m[2]} ${h < 12 ? "AM" : "PM"}`;
+}
+
+// Photo cards: panel speakers and lamp lighting guests.
+async function brePeople(body, key) {
+  const mod = MODULES[key];
+  const ui = (state.ui[key] ||= { q: "" });
+  const rows = await api(key);
+  const guests = key === "bre_guests";
+  body.innerHTML = `
+    <div class="toolbar no-print">
+      <div class="search-box">${icon("search")}<input class="search-input" id="people-search" type="search" placeholder="Search ${mod.label.toLowerCase()}…" value="${esc(ui.q)}"></div>
+      <span class="summary">${rows.length ? `<b>${rows.length}</b> ${rows.length === 1 ? mod.singular : mod.singular + "s"}${guests ? "" : ` · ${rows.filter((r) => r.status === "Confirmed").length} confirmed`}` : ""}</span>
+      <span class="spacer"></span>
+      <button class="btn btn-primary" id="bre-add">${icon("plus")}Add ${mod.singular}</button>
+    </div>
+    <input type="file" id="photo-pick" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+    <div id="people"></div>`;
+  $("#bre-add").addEventListener("click", () => openModuleForm(key, null, guests ? { sort_order: rows.length + 1 } : {}));
+  let photoFor = null;
+  $("#photo-pick").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file || !photoFor) return;
+    if (!PHOTO_OK.includes(file.type)) return toast("Use a JPG, PNG, WEBP or GIF photo.", true);
+    if (file.size > PHOTO_MAX) return toast("Photos can be up to 5 MB.", true);
+    try {
+      const res = await fetch(`/api/bre-photo/${key}/${photoFor}?type=${encodeURIComponent(file.type)}`, {
+        method: "PUT", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: file,
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || "Upload failed.");
+      toast("Photo saved");
+      brePeople(body, key);
+    } catch (err) { toast(err.message, true); }
+  });
+  const draw = () => {
+    const q = ui.q.trim().toLowerCase();
+    const list = q ? rows.filter((r) => mod.fields.some((f) => String(r[f.key] ?? "").toLowerCase().includes(q))) : rows;
+    const box = $("#people");
+    if (!rows.length) {
+      box.innerHTML = `<div class="empty"><b>No ${mod.label.toLowerCase()} yet.</b><br>${guests ? "Add each guest with name and designation, then add a photo." : "Add speakers with their panel topic and photo."}</div>`;
+      return;
+    }
+    if (!list.length) { box.innerHTML = `<div class="empty">Nothing matches “${esc(ui.q)}”.</div>`; return; }
+    box.innerHTML = `<div class="people-grid ${guests ? "guests" : ""}">${list.map((r, i) => `
+      <article class="card person" data-person="${r.id}">
+        <button type="button" class="photo ${r.photo_key ? "has" : ""}" data-photo="${r.id}" title="${r.photo_key ? "Change photo" : "Add photo"}">
+          ${r.photo_key ? `<img src="/api/bre-photo/${key}/${r.id}?v=${encodeURIComponent(r.photo_key)}" alt="Photo of ${esc(r.name)}" loading="lazy">` : `<span class="ph">${icon("camera")}<span>Add photo</span></span>`}
+        </button>
+        <div class="person-body">
+          ${guests ? `<span class="order">${r.sort_order ?? i + 1}</span>` : ""}
+          <h4>${esc(r.name)}</h4>
+          <div class="desig">${esc(r.designation || "")}</div>
+          ${r.organisation ? `<div class="muted small">${esc(r.organisation)}</div>` : ""}
+          ${!guests && (r.panel || r.day) ? `<div class="small panel-line">${icon("chat")}${esc([r.panel, r.day].filter(Boolean).join(" · "))}</div>` : ""}
+          <div class="person-foot no-print">${pill(r.status)}
+            <span class="spacer"></span>
+            ${r.photo_key ? `<button class="icon-btn" data-unphoto="${r.id}" title="Remove photo">${icon("trash")}</button>` : ""}
+            <button class="icon-btn" data-edit="${r.id}" title="Edit">${icon("edit")}</button></div>
+        </div>
+      </article>`).join("")}</div>`;
+    $$("[data-photo]").forEach((b) => b.addEventListener("click", () => { photoFor = Number(b.dataset.photo); $("#photo-pick").click(); }));
+    $$("[data-edit]").forEach((b) => b.addEventListener("click", () => openModuleForm(key, rows.find((r) => r.id === Number(b.dataset.edit)))));
+    $$("[data-unphoto]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm("Remove this photo?")) return;
+      try { await api(`bre-photo/${key}/${b.dataset.unphoto}`, { method: "DELETE" }); toast("Photo removed"); brePeople(body, key); } catch (err) { toast(err.message, true); }
+    }));
+  };
+  $("#people-search").addEventListener("input", (e) => { ui.q = e.target.value; draw(); });
+  draw();
 }
 
 /* =========================================================== form dialog */
@@ -1140,6 +1458,7 @@ function docIcon(d) {
   return `<span class="doc-icon ${cls}">${icon(PREVIEW.image.includes(ext) ? "image" : "file")}<em>${esc(ext.slice(0, 4))}</em></span>`;
 }
 function docLinkAttrs(o, mod) {
+  if (mod === "bre26") return `href="#/bre26/${o.tab || "participants"}"`;
   if (mod !== "documents") return `href="#/${mod}"`;
   if (o.is_folder) return `href="#/documents/${o.id}"`;
   if (o.id) return `href="/api/documents/${o.id}/file" target="_blank" rel="noopener"`;

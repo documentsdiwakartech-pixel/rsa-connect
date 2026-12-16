@@ -160,3 +160,84 @@ CREATE INDEX IF NOT EXISTS idx_revenue_stream   ON revenue(stream);
 CREATE INDEX IF NOT EXISTS idx_expenses_status  ON expenses(status);
 CREATE INDEX IF NOT EXISTS idx_sessions_user    ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_documents_parent ON documents(parent_id);
+
+-- BRE 26 event: stalls, panel speakers, agenda (panel discussion + activity halls, Day 1-3),
+-- coordination team and lamp lighting guests. Photos are stored in R2 (photo_key).
+CREATE TABLE IF NOT EXISTS bre_stalls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  stall_no TEXT NOT NULL,
+  size TEXT,
+  zone TEXT,
+  status TEXT DEFAULT 'Vacant',
+  booked_by TEXT,
+  member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+  contact_person TEXT,
+  phone TEXT,
+  amount REAL DEFAULT 0,
+  payment_status TEXT,
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bre_stalls_no ON bre_stalls(stall_no COLLATE NOCASE
+);
+
+CREATE TABLE IF NOT EXISTS bre_speakers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  designation TEXT,
+  organisation TEXT,
+  panel TEXT,
+  day TEXT,
+  status TEXT DEFAULT 'Invited',
+  phone TEXT,
+  email TEXT,
+  photo_key TEXT,
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS bre_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  venue TEXT NOT NULL,
+  day TEXT NOT NULL,
+  start_time TEXT,
+  end_time TEXT,
+  title TEXT NOT NULL,
+  moderator TEXT,
+  speakers TEXT,
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_bre_sessions_venue ON bre_sessions(venue, day
+);
+
+CREATE TABLE IF NOT EXISTS bre_team (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  responsibility TEXT,
+  area TEXT,
+  phone TEXT,
+  email TEXT,
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS bre_guests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  designation TEXT,
+  organisation TEXT,
+  status TEXT DEFAULT 'Invited',
+  sort_order INTEGER DEFAULT 0,
+  phone TEXT,
+  photo_key TEXT,
+  notes TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);

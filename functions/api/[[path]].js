@@ -6,6 +6,7 @@ import {
   newAccessCode, hashAccessCode, sha256, readCookie, SESSION_COOKIE,
 } from "../../src/auth.js";
 import { documentsRoute, listVisible } from "../../src/documents.js";
+import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
 
 const REVENUE_STREAMS = ["Membership", "Events", "Legal Cases", "Other Initiative"];
 const CLOSED_PIPELINE = ["Commissioned", "Dropped"];
@@ -18,8 +19,17 @@ const MEMBER_PUBLIC_FIELDS = [
 // Columns a member login may change on its own company record.
 const MEMBER_SELF_EDIT = ["contact_person", "designation", "mobile", "email", "address", "city", "website", "capacity_mw", "gst_number"];
 
-const ADMIN_ONLY = new Set(["revenue", "expenses", "employees", "bre26"]);
-const TABLES = new Set(["members", "pipeline", "revenue", "expenses", "employees", "bre26"]);
+const ADMIN_ONLY = new Set(["revenue", "expenses", "employees", "bre26", ...BRE_TABLES]);
+const TABLES = new Set(["members", "pipeline", "revenue", "expenses", "employees", "bre26", ...BRE_TABLES]);
+
+// List order for tables where newest-first isn't the natural order.
+const ORDER = {
+  bre_stalls: " ORDER BY zone COLLATE NOCASE, length(stall_no), stall_no COLLATE NOCASE",
+  bre_sessions: " ORDER BY day, start_time, id",
+  bre_guests: " ORDER BY sort_order, id",
+  bre_speakers: " ORDER BY panel COLLATE NOCASE, name COLLATE NOCASE",
+  bre_team: " ORDER BY name COLLATE NOCASE",
+};
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -43,7 +53,7 @@ const columnCache = new Map();
 async function columnsOf(db, table) {
   if (!columnCache.has(table)) {
     const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
-    columnCache.set(table, results.map((c) => c.name).filter((n) => !["id", "created_at", "updated_at"].includes(n)));
+    columnCache.set(table, results.map((c) => c.name).filter((n) => !["id", "created_at", "updated_at", "photo_key"].includes(n)));
   }
   return columnCache.get(table);
 }
@@ -258,7 +268,10 @@ async function counts(db, user) {
   if (isAdmin(user)) {
     const names = ["members", "pipeline", "revenue", "expenses", "documents", "employees", "bre26", "users"];
     const rows = await db.batch(names.map((t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`)));
-    return Object.fromEntries(names.map((t, i) => [t, rows[i].results[0].n]));
+    const out = Object.fromEntries(names.map((t, i) => [t, rows[i].results[0].n]));
+    // Nav badge for BRE 26: stalls booked.
+    out.bre26 = (await db.prepare("SELECT COUNT(*) AS n FROM bre_stalls WHERE status = 'Booked'").first().catch(() => null))?.n ?? 0;
+    return out;
   }
   const [m, p] = await db.batch([
     db.prepare("SELECT COUNT(*) AS n FROM members WHERE status = 'Active'"),
@@ -287,8 +300,12 @@ async function search(db, user, q) {
       db.prepare("SELECT id, name AS title, participation AS sub FROM bre26 WHERE name LIKE ?1 OR contact_person LIKE ?1 LIMIT 4").bind(like),
       db.prepare("SELECT id, title, category AS sub, is_folder, parent_id FROM documents WHERE title LIKE ?1 OR category LIKE ?1 LIMIT 4").bind(like),
       db.prepare("SELECT id, title, stage AS sub FROM pipeline WHERE title LIKE ?1 OR location LIKE ?1 LIMIT 4").bind(like),
+      db.prepare("SELECT id, name AS title, COALESCE(designation, panel) AS sub, 'speakers' AS tab FROM bre_speakers WHERE name LIKE ?1 OR organisation LIKE ?1 OR panel LIKE ?1 LIMIT 3").bind(like),
+      db.prepare("SELECT id, name AS title, designation AS sub, 'guests' AS tab FROM bre_guests WHERE name LIKE ?1 OR designation LIKE ?1 LIMIT 3").bind(like),
+      db.prepare("SELECT id, name AS title, responsibility AS sub, 'team' AS tab FROM bre_team WHERE name LIKE ?1 OR responsibility LIKE ?1 OR phone LIKE ?1 LIMIT 3").bind(like),
+      db.prepare("SELECT id, 'Stall ' || stall_no AS title, COALESCE(booked_by, status) AS sub, 'stalls' AS tab FROM bre_stalls WHERE stall_no LIKE ?1 OR booked_by LIKE ?1 LIMIT 3").bind(like),
     ]);
-    ["employees", "bre26", "documents", "pipeline"].forEach((t, i) => sets[i].results.forEach((r) => other.push({ ...r, module: t })));
+    ["employees", "bre26", "documents", "pipeline", "bre26", "bre26", "bre26", "bre26"].forEach((t, i) => sets[i].results.forEach((r) => other.push({ ...r, module: t })));
   } else {
     const ql = q.toLowerCase();
     (await listVisible(db, false))
@@ -505,7 +522,7 @@ async function crud(request, env, user, table, id) {
       const args = [];
       if (!admin && table === "members") sql += " WHERE status = 'Active'";
       if (ownPipeline) { sql += " WHERE member_id = ?"; args.push(user.member_id); }
-      sql += table === "members" ? " ORDER BY name COLLATE NOCASE" : " ORDER BY created_at DESC, id DESC";
+      sql += table === "members" ? " ORDER BY name COLLATE NOCASE" : ORDER[table] || " ORDER BY created_at DESC, id DESC";
       let { results } = await db.prepare(sql).bind(...args).all();
       if (!admin && table === "members") results = results.map((r) => only(r, MEMBER_PUBLIC_FIELDS));
       return json(results);
@@ -556,6 +573,7 @@ async function crud(request, env, user, table, id) {
     const args = [rowId];
     if (ownPipeline) { sql += " AND member_id = ?"; args.push(user.member_id); }
     else requireAdmin(user);
+    await deletePhotoOf(env, table, rowId);
     const res = await db.prepare(sql).bind(...args).run();
     if (!res.meta.changes) throw new HttpError(404, "Record not found.");
     return json({ ok: true });
@@ -585,6 +603,8 @@ export async function onRequest({ request, env, params, data }) {
     if (a === "import" && b === "members" && method === "POST") return await importMembers(request, env, user);
     if (a === "members" && b && c === "access" && method === "POST") return await memberAccess(env, user, Number(b));
     if (a === "documents") return await documentsRoute({ request, env, user, id: b, action: c, json, HttpError });
+    if (a === "bre-photo") { requireAdmin(user); return await photoRoute({ request, env, table: b, id: c, json, HttpError }); }
+    if (a === "bre_stalls" && b === "bulk" && method === "POST") { requireAdmin(user); return await bulkStalls(request, env, json, HttpError); }
     if (TABLES.has(a) && !c) return await crud(request, env, user, a, b);
     throw new HttpError(404, "Not found");
   } catch (err) {
@@ -593,6 +613,9 @@ export async function onRequest({ request, env, params, data }) {
     if (/no such table/i.test(msg)) return json({ error: "Database tables are missing. Run schema.sql (see README)." }, 500);
     if (/UNIQUE constraint failed: members.registration_no/i.test(msg)) return json({ error: "Another member already has this registration number." }, 409);
     if (/UNIQUE constraint failed: users.email/i.test(msg)) return json({ error: "Another login already uses this email." }, 409);
+    if (/UNIQUE constraint failed: bre_stalls.stall_no/i.test(msg)) return json({ error: "Another stall already has this number." }, 409);
+    const missing = /NOT NULL constraint failed: \w+\.(\w+)/i.exec(msg);
+    if (missing) return json({ error: `Please fill in ${missing[1].replace(/_/g, " ")}.` }, 400);
     console.error(err);
     return json({ error: "Something went wrong on the server." }, 500);
   }

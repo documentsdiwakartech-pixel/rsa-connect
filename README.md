@@ -82,6 +82,18 @@ Send codes from the CSV, or open a member → **Member login → Create login / 
 
 ---
 
+## BRE 26 (event)
+
+Admin only. **BRE 26** in the menu has tabs:
+
+- **Overview**: total, booked and vacant stalls, speakers, agenda counts per hall and day, and a colour-coded stall map.
+- **Stalls**: **Add stalls** creates a range in one go (for example prefix `A`, 1 to 40, zone "Hall A"). Click a stall to mark it Booked, Vacant, Reserved or Blocked and record the company, contact and payment.
+- **Panel speakers** and **Lamp lighting guests**: cards with name, designation and a photo space. Click the photo space to add a photo (JPG, PNG, WEBP or GIF, up to 5 MB; stored in the R2 bucket). Guests have an order on stage.
+- **Panel discussion agenda**, **Activity Hall-1**, **Activity Hall-2**: Day 1, Day 2 and Day 3 columns. Click **Add** under a day to plan a session.
+- **Coordination team** and **Participants & sponsors**: searchable lists.
+
+Every tab except Overview has a **Print** button. The new tables are created automatically on the first request after deploy.
+
 ## Run locally
 
 ```bash

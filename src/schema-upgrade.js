@@ -1,6 +1,7 @@
 // Brings an existing D1 database up to date on the first request after a deploy,
 // so schema changes never need a manual step in the Cloudflare console.
 // Every step is safe to repeat.
+import { BRE_SCHEMA } from "./bre.js";
 
 const DOCUMENT_COLUMNS = {
   parent_id: "INTEGER",
@@ -32,5 +33,6 @@ async function upgrade(db) {
     .filter(([name]) => !have.has(name))
     .map(([name, type]) => db.prepare(`ALTER TABLE documents ADD COLUMN ${name} ${type}`));
   steps.push(db.prepare("CREATE INDEX IF NOT EXISTS idx_documents_parent ON documents(parent_id)"));
+  for (const sql of BRE_SCHEMA) steps.push(db.prepare(sql));
   await db.batch(steps);
 }
