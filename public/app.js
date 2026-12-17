@@ -441,8 +441,10 @@ function pageHead({ icon: ic, title, lede, actions = "" }) {
   </div>`;
 }
 
+let renderSeq = 0;
 async function render() {
   if (!state.user) return;
+  const seq = ++renderSeq;
   renderNav();
   const { page, id, sub } = parseRoute();
   const view = $("#view");
@@ -458,6 +460,7 @@ async function render() {
     if (MODULES[page] && (isAdmin() || page === "pipeline")) return await modulePage(view, page);
     view.innerHTML = `<div class="empty">This page doesn't exist or isn't available to your account. <a href="#/">Go to the dashboard</a>.</div>`;
   } catch (e) {
+    if (seq !== renderSeq) return; // a newer page replaced this one while it was loading
     view.innerHTML = `<div class="banner">${esc(e.message)}</div>`;
   }
 }
@@ -1008,13 +1011,16 @@ async function breTable(body, key, extraTools = "") {
   $("#bre-add").addEventListener("click", () => openModuleForm(key));
   $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
   if (mod.fields.some((f) => f.type === "member")) await loadMembers();
-  state.rows[key] = await api(key);
+  const rows = await api(key);
+  if (!body.isConnected) return;
+  state.rows[key] = rows;
   drawModule(key);
 }
 
 async function breOverview(body) {
   const [stalls, speakers, sessions, team, guests, parts] = await Promise.all(
     ["bre_stalls", "bre_speakers", "bre_sessions", "bre_team", "bre_guests", "bre26"].map((k) => api(k)));
+  if (!body.isConnected) return;
   const by = (rows, k, v) => rows.filter((r) => r[k] === v).length;
   const booked = stalls.filter((r) => r.status === "Booked");
   const collected = booked.reduce((s, r) => s + (Number(r.amount) || 0), 0);
@@ -1058,8 +1064,10 @@ async function breStalls(body) {
   const key = "bre_stalls";
   const ui = (state.ui[key] ||= { q: "", sort: null, only: "" });
   await loadMembers();
-  state.rows[key] = await api(key);
-  const all = state.rows[key];
+  const fresh = await api(key);
+  if (!body.isConnected) return;
+  state.rows[key] = fresh;
+  const all = fresh;
   const chip = (v, l) => `<button type="button" class="chip ${ui.only === v ? "on" : ""}" data-only="${v}">${l}<span>${v ? all.filter((r) => r.status === v).length : all.length}</span></button>`;
   body.innerHTML = `
     <div class="card card-pad stall-card">
@@ -1098,6 +1106,7 @@ async function breStalls(body) {
 
 async function breAgenda(body, venue) {
   const sessions = (await api("bre_sessions")).filter((r) => r.venue === venue);
+  if (!body.isConnected) return;
   const time = (t) => (t ? fmtTime(t) : "");
   body.innerHTML = `<div class="agenda">${BRE_DAYS.map((day) => {
     const rows = sessions.filter((r) => r.day === day);
@@ -1129,6 +1138,7 @@ async function brePeople(body, key) {
   const mod = MODULES[key];
   const ui = (state.ui[key] ||= { q: "" });
   const rows = await api(key);
+  if (!body.isConnected) return;
   const guests = key === "bre_guests";
   body.innerHTML = `
     <div class="toolbar no-print">
