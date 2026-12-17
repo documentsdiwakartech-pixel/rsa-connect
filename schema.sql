@@ -125,7 +125,8 @@ CREATE TABLE IF NOT EXISTS bre26 (
   updated_at     TEXT DEFAULT (datetime('now'))
 );
 
--- Logins. role = 'admin' (full access) or 'member' (limited, tied to one member company).
+-- Logins. role = 'admin' (Super Admin, full access), 'staff' (RSA employee: what their roles allow)
+-- or 'member' (tied to one member company; member sign-in is switched off for now).
 -- A new member account has no password yet: it signs in once with its one-time
 -- access code (stored only as a SHA-256 hash) and must then choose a password.
 CREATE TABLE IF NOT EXISTS users (
@@ -137,6 +138,10 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash    TEXT,
   invite_hash      TEXT,
   active           INTEGER NOT NULL DEFAULT 1,
+  phone            TEXT,
+  employee_code    TEXT,
+  photo_key        TEXT,                     -- R2 key of the profile photo
+  must_change_password INTEGER NOT NULL DEFAULT 0,  -- 1 while on a password set by the admin
   last_login_at    TEXT,
   created_at       TEXT DEFAULT (datetime('now')),
   updated_at       TEXT DEFAULT (datetime('now'))
@@ -298,3 +303,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_review_reports_day ON review_reports(depar
 
 CREATE INDEX IF NOT EXISTS idx_review_reports_date ON review_reports(report_date
 );
+
+-- Roles and permissions. permissions = JSON {"members": ["view", "export"], ...}.
+-- A staff user's access is the combination of all their roles.
+CREATE TABLE IF NOT EXISTS roles (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  description TEXT,
+  permissions TEXT NOT NULL DEFAULT '{}',
+  created_at  TEXT DEFAULT (datetime('now')),
+  updated_at  TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS user_roles (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, role_id)
+);
+
+-- One-time "forgot password" links (only a SHA-256 hash of the token is stored).
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  used_at    TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id);

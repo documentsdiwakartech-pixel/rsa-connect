@@ -3,12 +3,14 @@
 // slice (active member directory, shared documents, their own company).
 import {
   hashPassword, verifyPassword, timingSafeEqual, createSession, sessionCookie,
-  newAccessCode, hashAccessCode, sha256, readCookie, SESSION_COOKIE,
+  newAccessCode, hashAccessCode, sha256, readCookie, SESSION_COOKIE, randomHex,
 } from "../../src/auth.js";
 import { documentsRoute, listVisible } from "../../src/documents.js";
 import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
 import { expenseFilesRoute, deleteExpenseFiles } from "../../src/expense-files.js";
 import { reviewRoute } from "../../src/review.js";
+import { PERMISSION_MODULES, ACTIONS, DEFAULT_STAFF_PASSWORD, can, cleanPermissions, permissionsFor } from "../../src/access.js";
+import { sendMail, mailConfigured } from "../../src/mailer.js";
 
 const REVENUE_STREAMS = ["Membership", "Events", "Legal Cases", "Other Initiative"];
 
@@ -20,8 +22,9 @@ const MEMBER_PUBLIC_FIELDS = [
 // Columns a member login may change on its own company record.
 const MEMBER_SELF_EDIT = ["contact_person", "designation", "mobile", "email", "address", "city", "website", "capacity_mw", "gst_number"];
 
-const ADMIN_ONLY = new Set(["revenue", "expenses", "employees", "bre26", "review_departments", ...BRE_TABLES]);
 const TABLES = new Set(["members", "revenue", "expenses", "employees", "bre26", "review_departments", ...BRE_TABLES]);
+// Which permission section each table belongs to.
+const TABLE_MODULE = Object.fromEntries([...TABLES].map((t) => [t, t === "review_departments" ? "review" : BRE_TABLES.includes(t) ? "bre26" : t]));
 
 // List order for tables where newest-first isn't the natural order.
 const ORDER = {
@@ -42,11 +45,17 @@ const json = (data, status = 200, extra = {}) =>
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
   });
 const isAdmin = (u) => u && u.role === "admin";
-const requireAdmin = (u) => { if (!isAdmin(u)) throw new HttpError(403, "Only RSA admins can do this."); };
+const isStaff = (u) => u && (u.role === "admin" || u.role === "staff");
+const requireAdmin = (u) => { if (!isAdmin(u)) throw new HttpError(403, "Only the Super Admin can do this."); };
+const VERB = { view: "see", create: "add", edit: "change", delete: "delete", export: "export", approve: "approve" };
+const need = (u, module, action = "view") => {
+  if (!can(u, module, action)) throw new HttpError(403, `You don't have permission to ${VERB[action] || action} this. Ask the Super Admin.`);
+};
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const publicUser = (u) => ({
   id: u.id, name: u.name, email: u.email, role: u.role, member_id: u.member_id,
-  must_set_password: !!u.must_set_password,
+  must_set_password: !!u.must_set_password, must_change_password: !!u.must_change_password,
+  has_photo: !!u.photo_key, perms: u.perms || {},
 });
 
 /* ------------------------------------------------------------------ helpers */
@@ -105,7 +114,7 @@ async function login(request, env) {
   const db = env.DB;
   const { login: rawLogin, password } = await body(request);
   const login = String(rawLogin || "").trim().toLowerCase();
-  if (!login || !password) throw new HttpError(400, "Enter your email (or registration number) and password.");
+  if (!login || !password) throw new HttpError(400, "Enter your email and password.");
 
   const attempt = await db.prepare("SELECT failures, locked_until FROM login_attempts WHERE login = ?").bind(login).first();
   if (attempt?.locked_until && attempt.locked_until > new Date().toISOString()) {
@@ -123,13 +132,8 @@ async function login(request, env) {
     }
   }
 
-  let user = await db.prepare("SELECT * FROM users WHERE email = ?").bind(login).first();
-  if (!user) {
-    user = await db
-      .prepare("SELECT u.* FROM users u JOIN members m ON m.id = u.member_id WHERE lower(m.registration_no) = ?")
-      .bind(login)
-      .first();
-  }
+  // Member-company logins are switched off for now: only RSA admins and employees sign in.
+  const user = await db.prepare("SELECT * FROM users WHERE email = ? AND role IN ('admin', 'staff')").bind(login).first();
 
   let ok = false;
   if (user && user.active) {
@@ -145,7 +149,7 @@ async function login(request, env) {
                 ON CONFLICT(login) DO UPDATE SET failures = excluded.failures, locked_until = excluded.locked_until`)
       .bind(login, locked ? 0 : failures, locked)
       .run();
-    throw new HttpError(401, "That email/registration number and password don't match.");
+    throw new HttpError(401, "That email and password don't match.");
   }
 
   await db.batch([
@@ -154,8 +158,9 @@ async function login(request, env) {
     db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(new Date().toISOString()),
   ]);
   const { token } = await createSession(db, user.id);
+  const perms = await permissionsFor(db, user);
   return json(
-    { user: publicUser({ ...user, must_set_password: !user.password_hash }) },
+    { user: publicUser({ ...user, perms, must_set_password: !user.password_hash }) },
     200,
     { "set-cookie": sessionCookie(token, request) }
   );
@@ -176,11 +181,139 @@ async function changePassword(request, env, user) {
     throw new HttpError(400, "Your current password is not correct.");
   }
   await db.batch([
-    db.prepare("UPDATE users SET password_hash = ?, invite_hash = NULL, updated_at = datetime('now') WHERE id = ?")
+    db.prepare("UPDATE users SET password_hash = ?, invite_hash = NULL, must_change_password = 0, updated_at = datetime('now') WHERE id = ?")
       .bind(await hashPassword(String(password), iterations(env)), user.id),
     db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").bind(user.id, user.token_hash),
+    db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(user.id),
   ]);
   return json({ ok: true });
+}
+
+/* ------------------------------------------------- forgot / reset password */
+
+const RESET_MINUTES = 60;
+
+// Emails a one-time reset link. The answer is the same whether or not the email
+// has a login, so this can't be used to find out who has an account.
+async function forgotPassword(request, env) {
+  const db = env.DB;
+  const { email: raw } = await body(request);
+  const email = String(raw || "").trim().toLowerCase();
+  if (!firstEmail(email)) throw new HttpError(400, "Enter the email you sign in with.");
+  if (!mailConfigured(env)) {
+    throw new HttpError(503, "Password reset by email isn't switched on yet. Ask the RSA admin to reset your password.");
+  }
+  const sent = { ok: true, message: "If that email has an RSA Connect login, a reset link is on its way. Check your inbox (and spam)." };
+  const user = await db.prepare("SELECT id, name, email FROM users WHERE email = ? AND active = 1 AND role IN ('admin', 'staff')").bind(email).first();
+  if (!user) return json(sent);
+  // At most one email every 2 minutes per login.
+  const recent = await db.prepare("SELECT 1 FROM password_resets WHERE user_id = ? AND created_at > datetime('now', '-2 minutes')").bind(user.id).first();
+  if (recent) return json(sent);
+  const token = randomHex(32);
+  await db.batch([
+    db.prepare("DELETE FROM password_resets WHERE user_id = ? OR expires_at < ?").bind(user.id, new Date().toISOString()),
+    db.prepare("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+      .bind(await sha256(token), user.id, new Date(Date.now() + RESET_MINUTES * 60e3).toISOString()),
+  ]);
+  const origin = (env.APP_URL || new URL(request.url).origin).replace(/\/$/, "");
+  const link = `${origin}/#reset=${token}`;
+  try {
+    await sendMail(env, {
+      to: user.email,
+      subject: "Reset your RSA Connect password",
+      text: `Hello ${user.name || ""},
+
+We received a request to reset the password of your RSA Connect account (${user.email}).
+
+Open this link to choose a new password. It works once, for ${RESET_MINUTES} minutes:
+${link}
+
+If you didn't ask for this, ignore this email. Your password stays the same.
+
+Rajasthan Solar Association`,
+    });
+  } catch (err) {
+    console.error("reset email failed", err);
+    await db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(user.id).run();
+    throw new HttpError(502, "The reset email couldn't be sent. Try again in a few minutes, or ask the RSA admin.");
+  }
+  return json(sent);
+}
+
+async function resetPassword(request, env) {
+  const db = env.DB;
+  const { token, password } = await body(request);
+  if (!/^[0-9a-f]{64}$/.test(String(token || ""))) throw new HttpError(400, "This reset link isn't valid. Ask for a new one.");
+  if (!password || String(password).length < 8) throw new HttpError(400, "Use at least 8 characters for the new password.");
+  const row = await db.prepare(`SELECT r.user_id FROM password_resets r JOIN users u ON u.id = r.user_id
+                                WHERE r.token_hash = ? AND r.used_at IS NULL AND r.expires_at > ? AND u.active = 1`)
+    .bind(await sha256(String(token)), new Date().toISOString()).first();
+  if (!row) throw new HttpError(400, "This reset link has expired or was already used. Ask for a new one.");
+  await db.batch([
+    db.prepare("UPDATE users SET password_hash = ?, invite_hash = NULL, must_change_password = 0, updated_at = datetime('now') WHERE id = ?")
+      .bind(await hashPassword(String(password), iterations(env)), row.user_id),
+    db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(row.user_id),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.user_id),
+  ]);
+  return json({ ok: true });
+}
+
+/* ------------------------------------------------------------------ profile */
+
+const PHOTO_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+
+async function profileRoute(request, env, user, sub) {
+  const db = env.DB;
+  const method = request.method;
+  if (sub === "photo") {
+    if (method === "GET") {
+      const id = Number(new URL(request.url).searchParams.get("user")) || user.id;
+      if (id !== user.id && !isStaff(user)) throw new HttpError(404, "Not found");
+      const row = await db.prepare("SELECT photo_key FROM users WHERE id = ?").bind(id).first();
+      const obj = row?.photo_key && env.FILES ? await env.FILES.get(row.photo_key) : null;
+      if (!obj) throw new HttpError(404, "No photo.");
+      return new Response(obj.body, { headers: { "content-type": obj.httpMetadata?.contentType || "image/jpeg", "cache-control": "private, max-age=300", "x-content-type-options": "nosniff" } });
+    }
+    if (method === "PUT") {
+      if (!env.FILES) throw new HttpError(500, "File storage (R2 bucket) isn't connected.");
+      const type = new URL(request.url).searchParams.get("type");
+      if (!PHOTO_TYPES[type]) throw new HttpError(400, "Use a JPG, PNG or WEBP photo.");
+      const size = Number(request.headers.get("content-length") || 0);
+      if (!size || size > 5 * 1024 * 1024) throw new HttpError(413, "Photos can be up to 5 MB.");
+      const key = `avatars/${user.id}-${crypto.randomUUID()}.${PHOTO_TYPES[type]}`;
+      await env.FILES.put(key, request.body, { httpMetadata: { contentType: type } });
+      const old = await db.prepare("SELECT photo_key FROM users WHERE id = ?").bind(user.id).first();
+      await db.prepare("UPDATE users SET photo_key = ?, updated_at = datetime('now') WHERE id = ?").bind(key, user.id).run();
+      if (old?.photo_key) await env.FILES.delete(old.photo_key).catch(() => {});
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      const old = await db.prepare("SELECT photo_key FROM users WHERE id = ?").bind(user.id).first();
+      await db.prepare("UPDATE users SET photo_key = NULL WHERE id = ?").bind(user.id).run();
+      if (old?.photo_key && env.FILES) await env.FILES.delete(old.photo_key).catch(() => {});
+      return json({ ok: true });
+    }
+    throw new HttpError(405, "Method not allowed");
+  }
+  if (sub) throw new HttpError(404, "Not found");
+  if (method === "GET") {
+    const [me, roles] = await Promise.all([
+      db.prepare("SELECT id, name, email, role, phone, employee_code, photo_key, last_login_at, created_at, must_change_password FROM users WHERE id = ?").bind(user.id).first(),
+      db.prepare("SELECT r.id, r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? ORDER BY r.name").bind(user.id).all(),
+    ]);
+    const { photo_key, ...rest } = me;
+    return json({ ...rest, has_photo: !!photo_key, roles: roles.results, perms: user.perms || {}, modules: PERMISSION_MODULES });
+  }
+  if (method === "PUT") {
+    const b = await body(request);
+    const name = String(b.name ?? "").replace(/\s+/g, " ").trim();
+    if (!name) throw new HttpError(400, "Enter your full name.");
+    if (name.length > 80) throw new HttpError(400, "The name can be up to 80 characters.");
+    const phone = String(b.phone ?? "").trim().slice(0, 40) || null;
+    await db.prepare("UPDATE users SET name = ?, phone = ?, updated_at = datetime('now') WHERE id = ?").bind(name, phone, user.id).run();
+    return json({ ok: true, name, phone });
+  }
+  throw new HttpError(405, "Method not allowed");
 }
 
 const iterations = (env) => Math.min(Math.max(Number(env.PBKDF2_ITERATIONS) || 100000, 10000), 100000);
@@ -201,19 +334,21 @@ async function stats(db, user) {
       total: members.total || 0, active: members.active || 0, pending: members.pending || 0,
       inactive: members.inactive || 0,
     },
-    recentMembers: recent.results.map((r) => (isAdmin(user) ? r : only(r, MEMBER_PUBLIC_FIELDS))),
+    recentMembers: !isStaff(user) ? recent.results.map((r) => only(r, MEMBER_PUBLIC_FIELDS))
+      : can(user, "members") ? recent.results : [],
   };
 
-  if (!isAdmin(user)) {
+  if (!isStaff(user)) {
     const [mine, docs] = await Promise.all([
       user.member_id ? one("SELECT * FROM members WHERE id = ?", user.member_id) : null,
-      listVisible(db, false).then((docs) => ({
+      listVisible(db, "member").then((docs) => ({
         results: docs.filter((d) => !d.is_folder).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 5),
       })),
     ]);
     return { ...base, myMember: mine ? memberSelfView(mine) : null, sharedDocuments: docs.results };
   }
 
+  need(user, "dashboard");
   const today = todayISO();
   const in60 = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
   const now = new Date();
@@ -237,9 +372,12 @@ async function stats(db, user) {
      WHERE status != 'Inactive' AND fee_status IN ('Pending', 'In process')`
   );
 
+  const seeMembers = can(user, "members");
+  const seeMoney = can(user, "revenue") || can(user, "expenses");
   return {
     ...base,
-    finance: {
+    canSee: { members: seeMembers, revenue: can(user, "revenue"), expenses: can(user, "expenses") },
+    finance: !seeMoney ? null : {
       revenue: revenue.total || 0,
       approvedExpenses: expenses.approved || 0,
       net: (revenue.total || 0) - (expenses.approved || 0),
@@ -250,9 +388,9 @@ async function stats(db, user) {
       pendingFeesCount: pendingFees.n || 0,
       pendingFeesAmount: pendingFees.amount || 0,
     },
-    revenueByStream: byStream,
-    renewals: renewals.results.map((r) => ({ ...r, overdue: r.valid_till < today })),
-    businessAreas: areas.results,
+    revenueByStream: can(user, "revenue") ? byStream : null,
+    renewals: seeMembers ? renewals.results.map((r) => ({ ...r, overdue: r.valid_till < today })) : [],
+    businessAreas: seeMembers ? areas.results : [],
   };
 }
 
@@ -261,16 +399,18 @@ function memberSelfView(m) {
 }
 
 async function counts(db, user) {
-  if (isAdmin(user)) {
-    const names = ["members", "revenue", "expenses", "documents", "employees", "bre26", "users"];
-    const rows = await db.batch(names.map((t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`)));
+  if (isStaff(user)) {
+    const names = ["members", "revenue", "expenses", "employees"].filter((t) => can(user, t));
+    const rows = names.length ? await db.batch(names.map((t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`))) : [];
     const out = Object.fromEntries(names.map((t, i) => [t, rows[i].results[0].n]));
+    if (can(user, "documents")) out.documents = (await listVisible(db, docLevel(user))).filter((d) => !d.is_folder).length;
     // Nav badge for BRE 26: stalls booked.
-    out.bre26 = (await db.prepare("SELECT COUNT(*) AS n FROM bre_stalls WHERE status = 'Booked'").first().catch(() => null))?.n ?? 0;
+    if (can(user, "bre26")) out.bre26 = (await db.prepare("SELECT COUNT(*) AS n FROM bre_stalls WHERE status = 'Booked'").first().catch(() => null))?.n ?? 0;
+    if (isAdmin(user)) out.users = (await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role IN ('admin', 'staff')").first()).n;
     return out;
   }
   const m = await db.prepare("SELECT COUNT(*) AS n FROM members WHERE status = 'Active'").first();
-  const docs = (await listVisible(db, false)).filter((d) => !d.is_folder).length;
+  const docs = (await listVisible(db, "member")).filter((d) => !d.is_folder).length;
   return { members: m.n, documents: docs };
 }
 
@@ -278,29 +418,34 @@ async function search(db, user, q) {
   q = String(q || "").trim();
   if (q.length < 2) return { members: [], other: [] };
   const like = `%${q.replace(/[%_]/g, "")}%`;
+  const staff = isStaff(user);
   const memberSql = `SELECT id, name, business_area, contact_person, mobile, email, registration_no, status, city FROM members
      WHERE (name LIKE ?1 OR contact_person LIKE ?1 OR email LIKE ?1 OR mobile LIKE ?1 OR registration_no LIKE ?1
             OR business_area LIKE ?1 OR city LIKE ?1)
-     ${isAdmin(user) ? "" : "AND status = 'Active'"}
+     ${staff ? "" : "AND status = 'Active'"}
      ORDER BY status = 'Inactive', name LIMIT 8`;
-  const members = (await db.prepare(memberSql).bind(like).all()).results
-    .map((r) => (isAdmin(user) ? r : only(r, MEMBER_PUBLIC_FIELDS)));
+  const members = staff && !can(user, "members") ? []
+    : (await db.prepare(memberSql).bind(like).all()).results.map((r) => (staff ? r : only(r, MEMBER_PUBLIC_FIELDS)));
 
   const other = [];
-  if (isAdmin(user)) {
-    const sets = await db.batch([
-      db.prepare("SELECT id, name AS title, role AS sub FROM employees WHERE name LIKE ?1 OR role LIKE ?1 OR phone LIKE ?1 LIMIT 4").bind(like),
-      db.prepare("SELECT id, name AS title, participation AS sub FROM bre26 WHERE name LIKE ?1 OR contact_person LIKE ?1 LIMIT 4").bind(like),
-      db.prepare("SELECT id, title, category AS sub, is_folder, parent_id FROM documents WHERE title LIKE ?1 OR category LIKE ?1 LIMIT 4").bind(like),
-      db.prepare("SELECT id, name AS title, COALESCE(designation, panel) AS sub, 'speakers' AS tab FROM bre_speakers WHERE name LIKE ?1 OR organisation LIKE ?1 OR panel LIKE ?1 LIMIT 3").bind(like),
-      db.prepare("SELECT id, name AS title, designation AS sub, 'guests' AS tab FROM bre_guests WHERE name LIKE ?1 OR designation LIKE ?1 LIMIT 3").bind(like),
-      db.prepare("SELECT id, name AS title, responsibility AS sub, 'team' AS tab FROM bre_team WHERE name LIKE ?1 OR responsibility LIKE ?1 OR phone LIKE ?1 LIMIT 3").bind(like),
-      db.prepare("SELECT id, 'Stall ' || stall_no AS title, COALESCE(booked_by, status) AS sub, 'stalls' AS tab FROM bre_stalls WHERE stall_no LIKE ?1 OR booked_by LIKE ?1 LIMIT 3").bind(like),
-    ]);
-    ["employees", "bre26", "documents", "bre26", "bre26", "bre26", "bre26"].forEach((t, i) => sets[i].results.forEach((r) => other.push({ ...r, module: t })));
-  } else {
+  if (staff) {
+    const sets = [];
+    if (can(user, "employees")) sets.push(["employees", db.prepare("SELECT id, name AS title, role AS sub FROM employees WHERE name LIKE ?1 OR role LIKE ?1 OR phone LIKE ?1 LIMIT 4").bind(like)]);
+    if (can(user, "bre26")) {
+      sets.push(["bre26", db.prepare("SELECT id, name AS title, participation AS sub FROM bre26 WHERE name LIKE ?1 OR contact_person LIKE ?1 LIMIT 4").bind(like)]);
+      sets.push(["bre26", db.prepare("SELECT id, name AS title, COALESCE(designation, panel) AS sub, 'speakers' AS tab FROM bre_speakers WHERE name LIKE ?1 OR organisation LIKE ?1 OR panel LIKE ?1 LIMIT 3").bind(like)]);
+      sets.push(["bre26", db.prepare("SELECT id, name AS title, designation AS sub, 'guests' AS tab FROM bre_guests WHERE name LIKE ?1 OR designation LIKE ?1 LIMIT 3").bind(like)]);
+      sets.push(["bre26", db.prepare("SELECT id, name AS title, responsibility AS sub, 'team' AS tab FROM bre_team WHERE name LIKE ?1 OR responsibility LIKE ?1 OR phone LIKE ?1 LIMIT 3").bind(like)]);
+      sets.push(["bre26", db.prepare("SELECT id, 'Stall ' || stall_no AS title, COALESCE(booked_by, status) AS sub, 'stalls' AS tab FROM bre_stalls WHERE stall_no LIKE ?1 OR booked_by LIKE ?1 LIMIT 3").bind(like)]);
+    }
+    if (sets.length) {
+      const res = await db.batch(sets.map(([, st]) => st));
+      sets.forEach(([t], i) => res[i].results.forEach((r) => other.push({ ...r, module: t })));
+    }
+  }
+  if (!staff || can(user, "documents")) {
     const ql = q.toLowerCase();
-    (await listVisible(db, false))
+    (await listVisible(db, docLevel(user)))
       .filter((d) => d.title.toLowerCase().includes(ql)).slice(0, 4)
       .forEach((d) => other.push({ id: d.id, title: d.title, sub: d.category, is_folder: d.is_folder, parent_id: d.parent_id, module: "documents" }));
   }
@@ -312,16 +457,19 @@ async function search(db, user, q) {
 async function memberProfile(db, user, id) {
   const m = await db.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
   const own = user.member_id === id;
-  if (!m || (!isAdmin(user) && !own && m.status !== "Active")) throw new HttpError(404, "Member not found.");
-  if (!isAdmin(user)) {
+  if (!m || (!isStaff(user) && !own && m.status !== "Active")) throw new HttpError(404, "Member not found.");
+  if (!isStaff(user)) {
     return { member: own ? memberSelfView(m) : only(m, MEMBER_PUBLIC_FIELDS), own };
   }
-  const [payments, login] = await Promise.all([
-    db.prepare("SELECT * FROM revenue WHERE member_id = ? ORDER BY received_on DESC, id DESC").bind(id).all(),
-    db.prepare("SELECT id, email, active, password_hash IS NOT NULL AS has_password, last_login_at FROM users WHERE member_id = ?").bind(id).first(),
-  ]);
-  return { member: m, payments: payments.results, login, own };
+  const payments = can(user, "revenue")
+    ? (await db.prepare("SELECT * FROM revenue WHERE member_id = ? ORDER BY received_on DESC, id DESC").bind(id).all()).results
+    : null;
+  if (!isAdmin(user)) delete m.remarks;
+  return { member: m, payments, own: false };
 }
+
+// Which documents a login can see: everything (Super Admin), shared with employees, or members only.
+const docLevel = (u) => (isAdmin(u) ? "admin" : isStaff(u) ? "staff" : "member");
 
 /* ------------------------------------------------------------ user access */
 
@@ -355,70 +503,157 @@ async function issueMemberAccess(db, member) {
   };
 }
 
+// Users & access: RSA admins and employees (member-company logins are off for now).
 async function usersRoute(request, env, user, id, action) {
   requireAdmin(user);
   const db = env.DB;
   const method = request.method;
+  const rolesOf = async (uid) => (await db.prepare("SELECT role_id FROM user_roles WHERE user_id = ?").bind(uid).all()).results.map((r) => r.role_id);
+  const setRoles = async (uid, roleIds) => {
+    const valid = new Set((await db.prepare("SELECT id FROM roles").all()).results.map((r) => r.id));
+    const ids = [...new Set((roleIds || []).map(Number))].filter((x) => valid.has(x));
+    await db.batch([
+      db.prepare("DELETE FROM user_roles WHERE user_id = ?").bind(uid),
+      ...ids.map((rid) => db.prepare("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)").bind(uid, rid)),
+    ]);
+  };
+  const cleanEmail = (v) => {
+    const email = String(v || "").trim().toLowerCase();
+    if (!firstEmail(email) || firstEmail(email) !== email) throw new HttpError(400, "Enter a valid email.");
+    return email;
+  };
+  const cleanPassword = (v) => {
+    const pw = String(v || "") || DEFAULT_STAFF_PASSWORD;
+    if (pw.length < 6) throw new HttpError(400, "Use at least 6 characters for the password.");
+    return pw;
+  };
+
   if (!id && method === "GET") {
-    const { results } = await db.prepare(
-      `SELECT u.id, u.name, u.email, u.role, u.member_id, u.active, u.last_login_at, u.created_at,
-              u.password_hash IS NOT NULL AS has_password, m.name AS company, m.registration_no
-       FROM users u LEFT JOIN members m ON m.id = u.member_id ORDER BY u.role, company, u.name`
-    ).all();
-    return json(results);
+    const [users, links] = await Promise.all([
+      db.prepare(`SELECT id, name, email, role, phone, employee_code, active, last_login_at, created_at, must_change_password,
+                         photo_key IS NOT NULL AS has_photo, password_hash IS NOT NULL AS has_password
+                  FROM users WHERE role IN ('admin', 'staff') ORDER BY role, name COLLATE NOCASE`).all(),
+      db.prepare("SELECT user_id, role_id FROM user_roles").all(),
+    ]);
+    return json(users.results.map((u) => ({ ...u, role_ids: links.results.filter((l) => l.user_id === u.id).map((l) => l.role_id) })));
   }
   if (!id && method === "POST") {
-    // Add another admin (RSA staff) login.
     const b = await body(request);
-    const email = String(b.email || "").trim().toLowerCase();
-    if (!firstEmail(email)) throw new HttpError(400, "Enter a valid email.");
+    const email = cleanEmail(b.email);
     if (await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) throw new HttpError(409, "A login with this email already exists.");
-    const code = newAccessCode();
-    await db.prepare("INSERT INTO users (name, email, role, invite_hash) VALUES (?, ?, 'admin', ?)")
-      .bind(b.name || email, email, await hashAccessCode(code)).run();
-    return json({ login_email: email, access_code: code }, 201);
+    const password = cleanPassword(b.password);
+    const row = await db.prepare(`INSERT INTO users (name, email, role, phone, employee_code, password_hash, must_change_password)
+                                  VALUES (?, ?, ?, ?, ?, ?, 1) RETURNING id`)
+      .bind(String(b.name || "").trim() || email.split("@")[0], email, b.super_admin ? "admin" : "staff",
+        String(b.phone || "").trim() || null, String(b.employee_code || "").trim() || null, await hashPassword(password, iterations(env)))
+      .first();
+    await setRoles(row.id, b.role_ids);
+    return json({ id: row.id, email, password }, 201);
   }
+
   const uid = Number(id);
-  if (action === "reset" && method === "POST") {
-    const u = await db.prepare("SELECT * FROM users WHERE id = ?").bind(uid).first();
-    if (!u) throw new HttpError(404, "Login not found.");
-    if (u.member_id) {
-      const m = await db.prepare("SELECT * FROM members WHERE id = ?").bind(u.member_id).first();
-      return json(await issueMemberAccess(db, m));
-    }
-    const code = newAccessCode();
+  if (!Number.isInteger(uid)) throw new HttpError(400, "Invalid id");
+  const target = await db.prepare("SELECT * FROM users WHERE id = ? AND role IN ('admin', 'staff')").bind(uid).first();
+  if (!target) throw new HttpError(404, "Login not found.");
+
+  // Set a new password (default RSA@123) that they should change after signing in.
+  if (action === "password" && method === "POST") {
+    const b = await body(request);
+    const password = cleanPassword(b.password);
     await db.batch([
-      db.prepare("UPDATE users SET password_hash = NULL, invite_hash = ?, active = 1 WHERE id = ?").bind(await hashAccessCode(code), uid),
+      db.prepare("UPDATE users SET password_hash = ?, invite_hash = NULL, must_change_password = 1, active = 1, updated_at = datetime('now') WHERE id = ?")
+        .bind(await hashPassword(password, iterations(env)), uid),
       db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid),
     ]);
-    return json({ login_email: u.email, access_code: code });
+    return json({ ok: true, email: target.email, password });
   }
-  if (!action && (method === "PUT" || method === "PATCH")) {
-    if (uid === user.id) throw new HttpError(400, "You can't change your own login here.");
+  if (action) throw new HttpError(404, "Not found");
+
+  if (method === "PUT" || method === "PATCH") {
     const b = await body(request);
-    const data = pick(b, ["active", "email", "name"]);
-    if ("email" in data && data.email) {
-      data.email = String(data.email).toLowerCase();
-      if (!firstEmail(data.email)) throw new HttpError(400, "Enter a valid email.");
+    const self = uid === user.id;
+    const data = {};
+    if ("name" in b) data.name = String(b.name || "").trim() || target.name;
+    if ("phone" in b) data.phone = String(b.phone || "").trim() || null;
+    if ("employee_code" in b) data.employee_code = String(b.employee_code || "").trim() || null;
+    if ("email" in b) {
+      data.email = cleanEmail(b.email);
+      if (data.email !== target.email && await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(data.email).first()) throw new HttpError(409, "Another login already uses this email.");
     }
-    if ("active" in data) data.active = data.active ? 1 : 0;
-    const row = await updateRow(db, "users", uid, data);
-    if (!row.active) await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid).run();
-    return json({ ok: true });
+    if ("active" in b) {
+      if (self && !b.active) throw new HttpError(400, "You can't disable your own login.");
+      data.active = b.active ? 1 : 0;
+    }
+    if ("super_admin" in b) {
+      if (self && !b.super_admin) throw new HttpError(400, "You can't remove your own Super Admin access.");
+      data.role = b.super_admin ? "admin" : "staff";
+    }
+    if (Object.keys(data).length) await updateRow(db, "users", uid, data);
+    if ("role_ids" in b) await setRoles(uid, b.role_ids);
+    if (data.active === 0) await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid).run();
+    return json({ ok: true, role_ids: await rolesOf(uid) });
   }
-  if (!action && method === "DELETE") {
+  if (method === "DELETE") {
     if (uid === user.id) throw new HttpError(400, "You can't delete your own login.");
+    if (target.photo_key && env.FILES) await env.FILES.delete(target.photo_key).catch(() => {});
     await db.prepare("DELETE FROM users WHERE id = ?").bind(uid).run();
     return json({ ok: true });
   }
   throw new HttpError(405, "Method not allowed");
 }
 
-async function memberAccess(env, user, id) {
+// Roles: named sets of permissions. Super Admin is built in and can't be changed.
+async function rolesRoute(request, env, user, id) {
+  const db = env.DB;
+  const method = request.method;
+  if (method === "GET" && !id) {
+    if (!isStaff(user)) throw new HttpError(403, "Not allowed.");
+    const [roles, counts, admins] = await Promise.all([
+      db.prepare("SELECT * FROM roles ORDER BY name COLLATE NOCASE").all(),
+      db.prepare("SELECT ur.role_id, COUNT(*) AS n FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.role = 'staff' GROUP BY ur.role_id").all(),
+      db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first(),
+    ]);
+    const n = new Map(counts.results.map((c) => [c.role_id, c.n]));
+    return json({
+      modules: PERMISSION_MODULES, actions: ACTIONS, super_admin_users: admins.n,
+      roles: roles.results.map((r) => {
+        let permissions = {};
+        try { permissions = cleanPermissions(JSON.parse(r.permissions || "{}")); } catch {}
+        return { ...r, permissions, users: n.get(r.id) || 0 };
+      }),
+    });
+  }
   requireAdmin(user);
-  const m = await env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
-  if (!m) throw new HttpError(404, "Member not found.");
-  return json(await issueMemberAccess(env.DB, m));
+  const read = async () => {
+    const b = await body(request);
+    const name = String(b.name ?? "").replace(/\s+/g, " ").trim();
+    if (!name) throw new HttpError(400, "Enter a role name.");
+    if (name.length > 60) throw new HttpError(400, "Role names can be up to 60 characters.");
+    if (/^super ?admin$/i.test(name)) throw new HttpError(400, "Super Admin is a built-in role. Choose another name.");
+    return { name, description: String(b.description ?? "").trim().slice(0, 300) || null, permissions: JSON.stringify(cleanPermissions(b.permissions)) };
+  };
+  try {
+    if (!id && method === "POST") return json(await insertRow(db, "roles", await read()), 201);
+    const rid = Number(id);
+    if (!Number.isInteger(rid)) throw new HttpError(400, "Invalid id");
+    if (method === "PUT") {
+      const data = await read();
+      const row = await db.prepare("UPDATE roles SET name = ?, description = ?, permissions = ?, updated_at = datetime('now') WHERE id = ? RETURNING *")
+        .bind(data.name, data.description, data.permissions, rid).first();
+      if (!row) throw new HttpError(404, "Role not found.");
+      return json(row);
+    }
+    if (method === "DELETE") {
+      const res = await db.prepare("DELETE FROM roles WHERE id = ?").bind(rid).run();
+      if (!res.meta.changes) throw new HttpError(404, "Role not found.");
+      await db.prepare("DELETE FROM user_roles WHERE role_id = ?").bind(rid).run();
+      return json({ ok: true });
+    }
+  } catch (err) {
+    if (/UNIQUE constraint failed: roles.name/i.test(String(err?.message))) throw new HttpError(409, "Another role already has this name.");
+    throw err;
+  }
+  throw new HttpError(405, "Method not allowed");
 }
 
 /* ------------------------------------------------------------ Excel import */
@@ -431,7 +666,9 @@ const IMPORT_FIELDS = [
 async function importMembers(request, env, user) {
   requireAdmin(user);
   const db = env.DB;
-  const { rows, createLogins = true, recordFees = true } = await body(request);
+  // Member logins are off for now, so the import never creates them.
+  const { rows, recordFees = true } = await body(request);
+  const createLogins = false;
   if (!Array.isArray(rows) || !rows.length) throw new HttpError(400, "No rows to import.");
   if (rows.length > 2000) throw new HttpError(400, "Import at most 2000 rows at a time.");
 
@@ -498,8 +735,18 @@ async function importMembers(request, env, user) {
 async function crud(request, env, user, table, id) {
   const db = env.DB;
   const method = request.method;
-  const admin = isAdmin(user);
-  if (ADMIN_ONLY.has(table)) requireAdmin(user);
+  const module = TABLE_MODULE[table];
+  // Staff (and the Super Admin) work by permission; member logins only read the member directory.
+  const staff = isStaff(user);
+  const admin = staff;
+  if (!staff && table !== "members") throw new HttpError(403, "Not available to your account.");
+  if (staff) need(user, module, { GET: "view", POST: "create", PUT: "edit", PATCH: "edit", DELETE: "delete" }[method] || "view");
+  // Approving or rejecting an expense needs the Approve right.
+  const checkApproval = async (data, rowId) => {
+    if (table !== "expenses" || !("status" in data) || can(user, "expenses", "approve")) return;
+    const current = rowId ? (await db.prepare("SELECT status FROM expenses WHERE id = ?").bind(rowId).first())?.status : "Pending";
+    if ((data.status || "Pending") !== (current || "Pending")) throw new HttpError(403, "You don't have permission to approve or reject expenses.");
+  };
 
 
   if (!id) {
@@ -512,12 +759,15 @@ async function crud(request, env, user, table, id) {
       sql += table === "members" ? " ORDER BY name COLLATE NOCASE" : ORDER[table] || " ORDER BY created_at DESC, id DESC";
       let { results } = await db.prepare(sql).bind(...args).all();
       if (!admin && table === "members") results = results.map((r) => only(r, MEMBER_PUBLIC_FIELDS));
+      // Member remarks are for the Super Admin only.
+      if (table === "members" && !isAdmin(user)) results.forEach((r) => delete r.remarks);
       return json(results);
     }
     if (method === "POST") {
       if (!admin) throw new HttpError(403, "Only RSA admins can add this.");
-      const data = pick(await body(request), await columnsOf(db, table));
+      const data = pick(await body(request), (await columnsOf(db, table)).filter((c) => table !== "members" || c !== "remarks" || isAdmin(user)));
       if (table === "members" && data.registration_no) data.registration_no = String(data.registration_no).toUpperCase();
+      await checkApproval(data, null);
       return json(await insertRow(db, table, data), 201);
     }
     throw new HttpError(405, "Method not allowed");
@@ -538,8 +788,9 @@ async function crud(request, env, user, table, id) {
   if (method === "PUT" || method === "PATCH") {
     const b = await body(request);
     if (admin) {
-      const data = pick(b, await columnsOf(db, table));
+      const data = pick(b, (await columnsOf(db, table)).filter((c) => table !== "members" || c !== "remarks" || isAdmin(user)));
       if (table === "members" && data.registration_no) data.registration_no = String(data.registration_no).toUpperCase();
+      await checkApproval(data, rowId);
       return json(await updateRow(db, table, rowId, data));
     }
     if (table === "members") {
@@ -552,7 +803,7 @@ async function crud(request, env, user, table, id) {
   if (method === "DELETE") {
     let sql = `DELETE FROM ${table} WHERE id = ?`;
     const args = [rowId];
-    requireAdmin(user);
+    if (!staff) throw new HttpError(403, "Not allowed.");
     await deletePhotoOf(env, table, rowId);
     if (table === "expenses") await deleteExpenseFiles(env, rowId);
     const res = await db.prepare(sql).bind(...args).run();
@@ -565,7 +816,7 @@ async function crud(request, env, user, table, id) {
 /* --------------------------------------------------- section names (menu) */
 
 // Admins can rename the menu sections. Stored as one JSON object; empty = default name.
-const LABEL_KEYS = ["dashboard", "my", "members", "revenue", "expenses", "documents", "employees", "review", "bre26", "admin_group", "access", "import"];
+const LABEL_KEYS = ["dashboard", "my", "members", "revenue", "expenses", "documents", "employees", "review", "bre26", "profile", "admin_group", "access", "roles", "import"];
 
 async function labelsRoute(request, env, user) {
   const db = env.DB;
@@ -603,20 +854,33 @@ export async function onRequest({ request, env, params, data }) {
       if (b === "logout" && method === "POST") return await logout(request, env);
       if (b === "me" && method === "GET") return json({ user: publicUser(user) });
       if (b === "password" && method === "POST") return await changePassword(request, env, user);
+      if (b === "forgot" && method === "POST") return await forgotPassword(request, env);
+      if (b === "reset" && method === "POST") return await resetPassword(request, env);
       throw new HttpError(404, "Not found");
     }
     if (a === "labels" && !b) return await labelsRoute(request, env, user);
     if (a === "stats" && method === "GET") return json(await stats(env.DB, user));
     if (a === "counts" && method === "GET") return json(await counts(env.DB, user));
     if (a === "search" && method === "GET") return json(await search(env.DB, user, new URL(request.url).searchParams.get("q")));
+    if (a === "profile") return await profileRoute(request, env, user, b);
     if (a === "users") return await usersRoute(request, env, user, b, c);
+    if (a === "roles" && !c) return await rolesRoute(request, env, user, b);
     if (a === "import" && b === "members" && method === "POST") return await importMembers(request, env, user);
-    if (a === "members" && b && c === "access" && method === "POST") return await memberAccess(env, user, Number(b));
-    if (a === "documents") return await documentsRoute({ request, env, user, id: b, action: c, json, HttpError });
-    if (a === "expense-files") { requireAdmin(user); return await expenseFilesRoute({ request, env, user, expenseId: b, fileId: c, json, HttpError }); }
-    if (a === "review") { requireAdmin(user); return await reviewRoute({ request, env, user, sub: b, id: c, json, HttpError }); }
-    if (a === "bre-photo") { requireAdmin(user); return await photoRoute({ request, env, table: b, id: c, json, HttpError }); }
-    if (a === "bre_stalls" && b === "bulk" && method === "POST") { requireAdmin(user); return await bulkStalls(request, env, json, HttpError); }
+    if (a === "documents") {
+      if (isStaff(user)) need(user, "documents", "view");
+      return await documentsRoute({ request, env, user, id: b, action: c, json, HttpError, level: docLevel(user), can: (act) => can(user, "documents", act) });
+    }
+    if (a === "expense-files") {
+      need(user, "expenses", method === "GET" ? "view" : "edit");
+      return await expenseFilesRoute({ request, env, user, expenseId: b, fileId: c, json, HttpError });
+    }
+    if (a === "review") {
+      if (method === "PUT" && !can(user, "review", "edit")) need(user, "review", "create");
+      else need(user, "review", method === "GET" ? "view" : method === "DELETE" ? "delete" : "edit");
+      return await reviewRoute({ request, env, user, sub: b, id: c, json, HttpError });
+    }
+    if (a === "bre-photo") { need(user, "bre26", method === "GET" ? "view" : "edit"); return await photoRoute({ request, env, table: b, id: c, json, HttpError }); }
+    if (a === "bre_stalls" && b === "bulk" && method === "POST") { need(user, "bre26", "create"); return await bulkStalls(request, env, json, HttpError); }
     if (TABLES.has(a) && !c) return await crud(request, env, user, a, b);
     throw new HttpError(404, "Not found");
   } catch (err) {

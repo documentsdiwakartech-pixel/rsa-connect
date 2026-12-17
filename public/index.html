@@ -20,11 +20,11 @@
       </div>
       <div class="login-pitch">
         <h1>One place for every member of the Rajasthan Solar Association.</h1>
-        <p>Find members and their authorised contacts, follow upcoming capacity, and keep membership records in one register, from the office or the field.</p>
+        <p>Find members and their authorised contacts, track approvals, documents and BRE, and keep membership records in one register, from the office or the field.</p>
         <ul>
           <li><span class="feat-icon" data-icon="users"></span>Member directory with authorised contact persons</li>
           <li><span class="feat-icon" data-icon="zap"></span>Active capacity and upcoming projects across members</li>
-          <li><span class="feat-icon" data-icon="shield"></span>Members-only access managed by the RSA secretariat</li>
+          <li><span class="feat-icon" data-icon="shield"></span>Access for RSA staff, managed by role</li>
         </ul>
       </div>
       <div class="login-foot">© <span class="year"></span> Rajasthan Solar Association</div>
@@ -33,19 +33,24 @@
       <form id="login-form" class="login-card" novalidate>
         <img class="login-logo" src="/assets/rsa-logo.svg" alt="RSA — Rajasthan Solar Association" />
         <h2>Sign in</h2>
-        <p class="muted">Use your RSA member account.</p>
-        <label for="login-id">Email or registration no.</label>
-        <input id="login-id" name="login" autocomplete="username" placeholder="name@company.com or RSA/12/2014/001" required />
+        <p class="muted">Use your RSA Connect account.</p>
+        <label for="login-id">Email</label>
+        <input id="login-id" name="login" type="email" autocomplete="username" placeholder="name@example.com" required />
         <label for="login-pw">Password</label>
         <div class="pw-wrap">
           <input id="login-pw" name="password" type="password" autocomplete="current-password" required />
           <button type="button" class="pw-toggle" aria-label="Show password" data-icon="eye"></button>
         </div>
         <div class="login-row"><a href="#" id="forgot-link">Forgot password?</a></div>
-        <p id="forgot-note" class="note" hidden>Ask the RSA secretariat for a new access code. Sign in with that code as your password, then choose a new password.</p>
+        <div id="forgot-box" class="forgot-box" hidden>
+          <p class="small">Enter your email. We'll send you a link to choose a new password.</p>
+          <div class="forgot-row"><input id="forgot-email" type="email" autocomplete="email" placeholder="name@example.com" aria-label="Email for the reset link" />
+            <button type="button" class="btn" id="forgot-send">Send link</button></div>
+          <p id="forgot-msg" class="note" role="status"></p>
+        </div>
         <p id="login-error" class="form-error" role="alert"></p>
         <button class="btn btn-primary btn-block" type="submit">Sign in</button>
-        <p class="small muted center">Accounts are created by the RSA secretariat. Signing in for the first time? Use the access code you were sent as your password.</p>
+        <p class="small muted center">Accounts are created by the RSA admin. Signing in for the first time? Use the password you were given, then change it in My profile.</p>
       </form>
     </div>
   </section>
@@ -63,6 +68,22 @@
       <p id="setpw-error" class="form-error" role="alert"></p>
       <button class="btn btn-primary btn-block" type="submit">Save password</button>
       <p class="small muted center"><a href="#" data-logout>Sign out</a></p>
+    </form>
+  </section>
+
+  <!-- Choose a new password from the link in a reset email -->
+  <section id="reset-screen" class="setpw" hidden>
+    <form id="reset-form" class="login-card raised" novalidate>
+      <img class="login-logo" src="/assets/rsa-logo.svg" alt="RSA" />
+      <h2>Choose a new password</h2>
+      <p class="muted">Enter a new password for your RSA Connect account.</p>
+      <label for="reset-1">New password</label>
+      <input id="reset-1" type="password" autocomplete="new-password" minlength="8" required />
+      <label for="reset-2">Confirm password</label>
+      <input id="reset-2" type="password" autocomplete="new-password" minlength="8" required />
+      <p id="reset-error" class="form-error" role="alert"></p>
+      <button class="btn btn-primary btn-block" type="submit">Save password</button>
+      <p class="small muted center"><a href="/">Back to sign in</a></p>
     </form>
   </section>
 
@@ -94,11 +115,12 @@
           </button>
           <div id="user-dropdown" class="dropdown" role="menu" hidden>
             <a href="#/my" id="menu-my" role="menuitem"><span data-icon="building"></span>My membership</a>
-            <button type="button" id="menu-password" role="menuitem"><span data-icon="key"></span>Change password</button>
+            <button type="button" id="menu-password" role="menuitem"><span data-icon="user"></span>My profile</button>
             <button type="button" data-logout role="menuitem"><span data-icon="logout"></span>Sign out</button>
           </div>
         </div>
       </header>
+      <div id="pw-banner" class="pw-banner" hidden><span data-icon="key"></span><span>You're still using the default password. <a href="#/profile">Change it in My profile</a>.</span></div>
       <main id="view" class="main" tabindex="-1"></main>
     </div>
   </div>

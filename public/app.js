@@ -51,6 +51,11 @@ const ICONS = {
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
 };
+Object.assign(ICONS, {
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7"/>',
+});
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
 const hydrateIcons = (root = document) =>
   root.querySelectorAll("[data-icon]").forEach((el) => { if (!el.querySelector("svg")) el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon)); });
@@ -308,7 +313,12 @@ const MODULES = {
 const state = { user: null, counts: {}, members: [], membersLoaded: false, rows: {}, ui: {}, labels: {} };
 // Section name: the admin's custom name if one is set, otherwise the default.
 const lbl = (key, def) => state.labels[key] || def;
+// Super Admin: everything. Staff (RSA employees): what their roles allow.
 const isAdmin = () => state.user?.role === "admin";
+const isStaff = () => ["admin", "staff"].includes(state.user?.role);
+const can = (mod, act = "view") => isAdmin() || (state.user?.perms?.[mod] || []).includes(act);
+// Which permission section a table belongs to.
+const modOf = (key) => (key === "review_departments" ? "review" : key.startsWith("bre") ? "bre26" : key);
 const memberName = (id) => state.members.find((m) => m.id === Number(id))?.name || "";
 
 async function loadMembers(force = false) {
@@ -324,7 +334,7 @@ async function refreshCounts() {
 
 /* =========================================================== auth screens */
 function showOnly(id) {
-  ["login-screen", "setpw-screen", "app-shell"].forEach((s) => ($("#" + s).hidden = s !== id));
+  ["login-screen", "setpw-screen", "reset-screen", "app-shell"].forEach((s) => ($("#" + s).hidden = s !== id));
 }
 function showLogin() {
   state.user = null;
@@ -355,7 +365,53 @@ $(".pw-toggle").addEventListener("click", (e) => {
   input.type = input.type === "password" ? "text" : "password";
   e.currentTarget.setAttribute("aria-label", input.type === "password" ? "Show password" : "Hide password");
 });
-$("#forgot-link").addEventListener("click", (e) => { e.preventDefault(); $("#forgot-note").hidden = !$("#forgot-note").hidden; });
+// Forgot password: email a one-time reset link.
+$("#forgot-link").addEventListener("click", (e) => {
+  e.preventDefault();
+  const box = $("#forgot-box");
+  box.hidden = !box.hidden;
+  if (!box.hidden) { $("#forgot-email").value = $("#login-id").value; $("#forgot-email").focus(); }
+});
+$("#forgot-send").addEventListener("click", async (e) => {
+  const msg = $("#forgot-msg");
+  msg.className = "note";
+  msg.textContent = "";
+  const email = $("#forgot-email").value.trim();
+  if (!email) { msg.className = "form-error"; msg.textContent = "Enter the email you sign in with."; return; }
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const r = await api("auth/forgot", { method: "POST", body: { email } });
+    msg.textContent = r.message;
+  } catch (ex) { msg.className = "form-error"; msg.textContent = ex.message; }
+  finally { btn.disabled = false; }
+});
+
+// The link in the reset email opens /#reset=<token>.
+function resetTokenFromUrl() {
+  const m = /^#reset=([0-9a-f]{64})$/.exec(location.hash);
+  return m ? m[1] : null;
+}
+function showReset(token) {
+  showOnly("reset-screen");
+  $("#reset-form").dataset.token = token;
+  history.replaceState(null, "", location.pathname); // keep the token out of the address bar
+  setTimeout(() => $("#reset-1").focus(), 30);
+}
+$("#reset-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const a = $("#reset-1").value, b = $("#reset-2").value, err = $("#reset-error");
+  err.textContent = "";
+  if (a.length < 8) return (err.textContent = "Use at least 8 characters.");
+  if (a !== b) return (err.textContent = "The two passwords don't match.");
+  try {
+    await api("auth/reset", { method: "POST", body: { token: e.target.dataset.token, password: a } });
+    $("#reset-1").value = $("#reset-2").value = "";
+    showLogin();
+    $("#login-error").textContent = "";
+    toast("Password changed. Sign in with your new password.");
+  } catch (ex) { err.textContent = ex.message; }
+});
 
 $("#setpw-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -382,16 +438,23 @@ async function startSession(user) {
   state.user = user;
   if (user.must_set_password) { showOnly("setpw-screen"); $("#setpw-1").focus(); return; }
   showOnly("app-shell");
-  $("#user-name").textContent = user.name || user.email || "Member";
-  $("#user-role").textContent = isAdmin() ? "Super Admin" : "Member";
-  $("#user-avatar").textContent = initials(user.name || user.email);
-  $("#menu-my").hidden = isAdmin() || !user.member_id;
-  await Promise.all([refreshCounts(), loadMembers().catch(() => {}), loadLabels()]);
-  if (!isAdmin() && user.member_id) {
+  paintUser();
+  $("#menu-my").hidden = isStaff() || !user.member_id;
+  await Promise.all([refreshCounts(), can("members") ? loadMembers().catch(() => {}) : null, loadLabels()]);
+  if (!isStaff() && user.member_id) {
     const mine = state.members.find((m) => m.id === user.member_id);
     if (mine) $("#user-role").textContent = "Member · " + mine.name;
   }
   render();
+}
+
+// Name, role and photo in the top bar.
+function paintUser() {
+  const user = state.user;
+  $("#user-name").textContent = user.name || user.email || "";
+  $("#user-role").textContent = isAdmin() ? "Super Admin" : isStaff() ? "Employee" : "Member";
+  $("#user-avatar").innerHTML = user.has_photo ? `<img src="/api/profile/photo?v=${Date.now()}" alt="">` : esc(initials(user.name || user.email));
+  $("#pw-banner").hidden = !user.must_change_password;
 }
 
 /* =========================================================== navigation */
@@ -403,7 +466,8 @@ async function loadLabels() {
 const SECTION_NAMES = [
   ["dashboard", "Dashboard"], ["members", "Members"], ["revenue", "Revenue"],
   ["expenses", "Approval/Expenses"], ["documents", "Documents"], ["employees", "Employees"], ["review", "Department Review"], ["bre26", "BRE 26"],
-  ["admin_group", "Administration (heading)"], ["access", "Logins & access"], ["import", "Import members"],
+  ["profile", "My profile"],
+  ["admin_group", "Administration (heading)"], ["access", "Users & access"], ["roles", "Role management"], ["import", "Import members"],
   ["my", "My membership (members only)"],
 ];
 
@@ -430,8 +494,8 @@ function parseRoute() {
 
 function navItems() {
   const c = state.counts;
-  if (isAdmin()) {
-    return [
+  if (isStaff()) {
+    const items = [
       ["dashboard", lbl("dashboard", "Dashboard"), "grid"],
       ["members", lbl("members", "Members"), "users", c.members],
       ["revenue", lbl("revenue", "Revenue"), "rupee", c.revenue],
@@ -440,10 +504,15 @@ function navItems() {
       ["employees", lbl("employees", "Employees"), "idcard", c.employees],
       ["review", lbl("review", "Department Review"), "clipboard"],
       ["bre26", lbl("bre26", "BRE 26"), "ticket", c.bre26],
-      ["-", lbl("admin_group", "Administration")],
-      ["access", lbl("access", "Logins & access"), "shield", c.users],
-      ["import", lbl("import", "Import members"), "upload"],
-    ];
+    ].filter(([key]) => can(key));
+    items.push(["profile", lbl("profile", "My profile"), "user"]);
+    if (isAdmin()) {
+      items.push(["-", lbl("admin_group", "Administration")],
+        ["access", lbl("access", "Users & access"), "shield", c.users],
+        ["roles", lbl("roles", "Role management"), "key"],
+        ["import", lbl("import", "Import members"), "upload"]);
+    }
+    return items;
   }
   return [
     ["dashboard", lbl("dashboard", "Dashboard"), "grid"],
@@ -481,15 +550,21 @@ async function render() {
   const view = $("#view");
   closeSearch();
   try {
-    if (page === "dashboard") return await (isAdmin() ? adminDashboard(view) : memberDashboard(view));
+    if (page === "profile" && isStaff()) return await profilePage(view);
+    if (page === "dashboard") {
+      if (!isStaff()) return await memberDashboard(view);
+      if (can("dashboard")) return await adminDashboard(view);
+      return welcomePage(view);
+    }
     if (page === "my") return await memberProfile(view, state.user.member_id);
-    if (page === "members") return id ? await memberProfile(view, id) : await membersPage(view);
+    if (page === "members" && (can("members") || !isStaff())) return id ? await memberProfile(view, id) : await membersPage(view);
     if (page === "access" && isAdmin()) return await accessPage(view);
+    if (page === "roles" && isAdmin()) return await rolesPage(view, id);
     if (page === "import" && isAdmin()) return importPage(view);
-    if (page === "documents") return await docsPage(view, id);
-    if (page === "bre26" && isAdmin()) return await brePage(view, sub);
-    if (page === "review" && isAdmin()) return await reviewPage(view, sub);
-    if (MODULES[page] && isAdmin()) return await modulePage(view, page);
+    if (page === "documents" && (can("documents") || !isStaff())) return await docsPage(view, id);
+    if (page === "bre26" && can("bre26")) return await brePage(view, sub);
+    if (page === "review" && can("review")) return await reviewPage(view, sub);
+    if (MODULES[page] && !page.startsWith("bre") && page !== "review_departments" && can(page)) return await modulePage(view, page);
     view.innerHTML = `<div class="empty">This page doesn't exist or isn't available to your account. <a href="#/">Go to the dashboard</a>.</div>`;
   } catch (e) {
     if (seq !== renderSeq) return; // a newer page replaced this one while it was loading
@@ -509,20 +584,21 @@ async function adminDashboard(view) {
   view.innerHTML = '<div class="muted">Loading…</div>';
   const s = await api("stats");
   const f = s.finance;
+  const seeMembers = s.canSee?.members !== false;
   const overdue = s.renewals.filter((r) => r.overdue).length;
   $("#bell").hidden = !s.renewals.length;
   $("#bell-count").textContent = s.renewals.length;
   const maxArea = Math.max(1, ...s.businessAreas.map((a) => a.n));
-  const fyLabel = `FY ${s.finance.fyStart.slice(0, 4)}–${String(Number(s.finance.fyStart.slice(0, 4)) + 1).slice(2)}`;
+  const fyLabel = f ? `FY ${f.fyStart.slice(0, 4)}–${String(Number(f.fyStart.slice(0, 4)) + 1).slice(2)}` : "";
 
   view.innerHTML = `
     ${pageHead({
       icon: "grid", title: "Association overview",
-      lede: `${greeting()}, ${esc(firstName())}. A snapshot of members, fees and finances.`,
-      actions: `<a class="btn" href="#/import">${icon("upload")}Import members</a><button class="btn btn-primary" id="add-member">${icon("plus")}Add member</button>`,
+      lede: `${greeting()}, ${esc(firstName())}. A snapshot of members${f ? ", fees and finances" : ""}.`,
+      actions: `${isAdmin() ? `<a class="btn" href="#/import">${icon("upload")}Import members</a>` : ""}${can("members", "create") ? `<button class="btn btn-primary" id="add-member">${icon("plus")}Add member</button>` : ""}`,
     })}
     <div class="card strip">${icon("sheet")}<span><b>Membership register</b> <span class="muted">· ${num(s.members.total, 0)} registered · ${num(s.members.active, 0)} active · ${num(s.members.pending, 0)} pending · ${num(s.members.inactive, 0)} inactive</span></span>
-      <a class="btn btn-sm" href="#/members">Open members</a></div>
+      ${seeMembers ? `<a class="btn btn-sm" href="#/members">Open members</a>` : ""}</div>
     <div class="layout">
       <div class="stack">
         <div class="stats">
@@ -531,28 +607,28 @@ async function adminDashboard(view) {
           ${stat("clock", "Pending renewal", num(s.members.pending, 0), "Fee or renewal awaited")}
           ${stat("users", "Inactive members", num(s.members.inactive, 0), "Not currently active")}
         </div>
-        <div>
-          <div class="section-title">Finances <a class="small" href="#/revenue">Revenue →</a></div>
+        ${f ? `<div>
+          <div class="section-title">Finances ${can("revenue") ? `<a class="small" href="#/revenue">Revenue →</a>` : ""}</div>
           <div class="stats">
             ${stat("rupee", "Total revenue", inrShort(f.revenue), "All streams")}
             ${stat("receipt", "Approved expenses", inrShort(f.approvedExpenses), f.awaitingApproval ? `${num(f.awaitingApproval, 0)} awaiting approval` : "Nothing awaiting approval")}
             ${stat("grid", "Net balance", inrShort(f.net), "Revenue − approved expenses", f.net < 0 ? "neg" : "")}
             ${stat("calendar", `Membership fees, ${fyLabel}`, inrShort(f.feesThisFy), `${num(f.feesThisFyCount, 0)} payments`)}
           </div>
-        </div>
-        <div>
+        </div>` : ""}
+        ${s.revenueByStream ? `<div>
           <div class="section-title">Revenue by stream</div>
           <div class="stats">${STREAMS.map((st) => stat("rupee", st, inrShort(s.revenueByStream[st]))).join("")}</div>
-        </div>
-        <div class="card">
+        </div>` : ""}
+        ${seeMembers ? `<div class="card">
           <div class="card-head"><div><h3>Active members by business area</h3><p class="sub">${num(s.members.active, 0)} active members</p></div></div>
           <div class="bars">${s.businessAreas.length ? s.businessAreas.map((a) => `
             <div class="bar-row"><span>${esc(a.area)}</span><div class="bar-track"><div class="bar-fill" style="width:${(a.n / maxArea) * 100}%"></div></div><span class="n">${a.n}</span></div>`).join("")
             : '<div class="list-empty">No active members yet.</div>'}</div>
-        </div>
+        </div>` : ""}
       </div>
       <div class="stack">
-        <div class="card">
+        ${seeMembers ? `<div class="card">
           <div class="card-head"><div><h3>Renewals due</h3><p class="sub">${overdue ? `${overdue} overdue · ` : ""}next 60 days</p></div>
             ${f.pendingFeesCount ? `<span class="pill amber">${f.pendingFeesCount} fee${f.pendingFeesCount > 1 ? "s" : ""} pending</span>` : ""}</div>
           <div class="list">${s.renewals.length ? s.renewals.map((r) => `
@@ -567,11 +643,26 @@ async function adminDashboard(view) {
             <a class="list-row" href="#/members/${m.id}">
               <div><div class="t">${esc(m.name)}</div><div class="s">${esc(m.business_area || "—")}</div></div>
               <div class="r s">${fmtDate(m.tenure_start)}</div>
-            </a>`).join("") : '<div class="list-empty">No members yet. <a href="#/import">Import the members sheet</a>.</div>'}</div>
-        </div>
+            </a>`).join("") : `<div class="list-empty">No members yet.${isAdmin() ? ' <a href="#/import">Import the members sheet</a>.' : ""}</div>`}</div>
+        </div>` : ""}
+        ${quickLinks()}
       </div>
     </div>`;
-  $("#add-member").addEventListener("click", () => editMember());
+  $("#add-member")?.addEventListener("click", () => editMember());
+}
+
+// Shortcuts to the sections this login can open.
+function quickLinks() {
+  const links = [["documents", "Documents", "folder"], ["expenses", "Approval/Expenses", "receipt"], ["bre26", "BRE 26", "ticket"], ["review", "Department Review", "clipboard"]]
+    .filter(([k]) => can(k));
+  if (!links.length) return "";
+  return `<div class="card"><div class="card-head"><div><h3>Quick links</h3></div></div>
+    <div class="list">${links.map(([k, l, ic]) => `<a class="list-row" href="#/${k}"><div class="ql">${icon(ic)}<span class="t">${esc(lbl(k, l))}</span></div><div class="r s">Open →</div></a>`).join("")}</div></div>`;
+}
+
+function welcomePage(view) {
+  view.innerHTML = `${pageHead({ icon: "grid", title: `${greeting()}, ${esc(firstName())}`, lede: "Your sections are in the menu on the left." })}
+    <div class="layout"><div class="stack">${quickLinks() || '<div class="empty">No sections have been given to your account yet. Ask the Super Admin.</div>'}</div><div class="stack"></div></div>`;
 }
 
 async function memberDashboard(view) {
@@ -618,13 +709,13 @@ async function memberDashboard(view) {
 
 /* =========================================================== members list */
 async function membersPage(view) {
-  const admin = isAdmin();
+  const admin = isStaff();
   const ui = (state.ui.members ||= { status: admin ? "All" : "Active", area: "", q: "", limit: 100, sort: null });
   view.innerHTML = `
     ${pageHead({
       icon: "users", title: esc(admin ? lbl("members", "Members") : lbl("members", "Member directory")),
       lede: admin ? "Every company registered with RSA. Click a member for full details and contact info." : "Active RSA members and the authorised person to contact at each.",
-      actions: admin ? `<a class="btn" href="#/import">${icon("upload")}Import</a><button class="btn btn-primary" id="add-member">${icon("plus")}Add member</button>` : "",
+      actions: `${can("members", "export") && isStaff() ? `<button class="btn" id="m-export">${icon("download")}Download Excel</button>` : ""}${isAdmin() ? `<a class="btn" href="#/import">${icon("upload")}Import</a>` : ""}${can("members", "create") && isStaff() ? `<button class="btn btn-primary" id="add-member">${icon("plus")}Add member</button>` : ""}`,
     })}
     <div class="toolbar">
       <div class="search-box">${icon("search")}<input class="search-input" id="m-search" type="search" placeholder="Search company, person, phone, email${admin ? ", reg. no" : ""}…" value="${esc(ui.q)}"></div>
@@ -634,6 +725,10 @@ async function membersPage(view) {
     </div>
     <div id="m-list"><div class="muted">Loading…</div></div>`;
   $("#add-member")?.addEventListener("click", () => editMember());
+  $("#m-export")?.addEventListener("click", () => {
+    const cols = MEMBER_FIELDS.filter((f) => f.key !== "remarks" || isAdmin());
+    downloadCsv(`rsa-members-${todayISO()}.csv`, [cols.map((f) => f.label), ...state.members.map((m) => cols.map((f) => m[f.key] ?? ""))]);
+  });
   await loadMembers(true);
   const areas = [...new Set(state.members.map((m) => m.business_area).filter(Boolean))].sort();
   $("#m-area").insertAdjacentHTML("beforeend", areas.map((a) => `<option ${a === ui.area ? "selected" : ""}>${esc(a)}</option>`).join(""));
@@ -649,7 +744,7 @@ function memberMatches(m, q) {
 }
 
 function drawMembers() {
-  const admin = isAdmin();
+  const admin = isStaff();
   const ui = state.ui.members;
   const byArea = state.members.filter((m) => !ui.area || m.business_area === ui.area).filter((m) => memberMatches(m, ui.q));
   if (admin) {
@@ -733,8 +828,8 @@ async function memberProfile(view, id) {
   if (!id) { view.innerHTML = '<div class="empty">No member company is linked to this login.</div>'; return; }
   const data = await api(`members/${id}`);
   const m = data.member;
-  const admin = isAdmin();
-  const canEdit = admin || data.own;
+  const admin = isStaff();
+  const canEdit = admin ? can("members", "edit") : data.own;
   const people = splitList(m.contact_person);
   const firstPhone = splitList(m.mobile)[0];
   const firstEmail = splitList(m.email).find((e) => e.includes("@"));
@@ -762,9 +857,9 @@ async function memberProfile(view, id) {
           ${people.length ? `<div class="contact-person"><span class="avatar">${esc(initials(people[0]))}</span><div><b>${esc(people.join(", "))}</b><span class="muted">${esc(m.designation || "Authorised representative")}</span></div></div>` : ""}
           <div class="contact-lines">${contactLines(m)}</div>
         </div>
-        ${admin ? `<div class="card">
+        ${admin && data.payments ? `<div class="card">
           <div class="card-head"><div><h3>Payments received</h3><p class="sub">${data.payments.length ? inr(data.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0)) + " in total" : "Fees and other payments from this member"}</p></div>
-            <button class="btn btn-sm" id="add-payment">${icon("plus")}Record payment</button></div>
+            ${can("revenue", "create") ? `<button class="btn btn-sm" id="add-payment">${icon("plus")}Record payment</button>` : ""}</div>
           <div class="list">${data.payments.map((p) => `<a class="list-row" href="#" data-payment="${p.id}">
             <div><div class="t">${esc(p.stream)}</div><div class="s">${esc([fmtDate(p.received_on), p.payment_mode, p.reference].filter(Boolean).join(" · "))}</div></div>
             <div class="r">${inr(p.amount)}</div></a>`).join("") || '<div class="list-empty">No payments recorded.</div>'}</div>
@@ -788,70 +883,19 @@ async function memberProfile(view, id) {
             <dt>Tenure start</dt><dd>${fmtDate(m.tenure_start) || "—"}</dd>
             <dt>Fee received</dt><dd>${fmtDate(m.fee_received_on) || "—"}</dd>
             <dt>Valid till</dt><dd>${fmtDate(m.valid_till) || "—"}</dd>
-            ${admin && m.remarks ? `<dt>Remarks</dt><dd>${esc(m.remarks)}</dd>` : ""}
+            ${isAdmin() && m.remarks ? `<dt>Remarks</dt><dd>${esc(m.remarks)}</dd>` : ""}
           </dl>
         </div>` : ""}
-        ${admin ? loginCard(data.login, m) : ""}
       </div>
     </div>`;
 
   $("#edit-member")?.addEventListener("click", () => editMember(m, data.own && !admin));
   $("#add-payment")?.addEventListener("click", () => openModuleForm("revenue", null, { member_id: m.id, payer: m.name, stream: "Membership", amount: m.fee_amount || "" }));
   $$("[data-payment]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openModuleForm("revenue", data.payments.find((p) => p.id === Number(a.dataset.payment))); }));
-  $("#issue-access")?.addEventListener("click", async () => {
-    if (data.login && !confirm("This replaces their current password with a new one-time access code. Continue?")) return;
-    try { showAccessCode(await api(`members/${m.id}/access`, { method: "POST", body: {} })); refreshCounts(); render(); }
-    catch (e) { toast(e.message, true); }
-  });
-}
-
-function loginCard(login, m) {
-  let status, foot;
-  if (!login) { status = '<span class="pill gray">No login yet</span>'; foot = "Create a login so this member can sign in to RSA Connect."; }
-  else if (!login.active) { status = '<span class="pill gray">Disabled</span>'; foot = "This login can't sign in."; }
-  else if (!login.has_password) { status = '<span class="pill amber">Awaiting first sign-in</span>'; foot = "They sign in with their access code, then choose a password."; }
-  else { status = '<span class="pill green">Active</span>'; foot = login.last_login_at ? `Last signed in ${fmtDate(login.last_login_at)}` : ""; }
-  return `<div class="card">
-    <div class="card-head"><div><h3>Member login</h3><p class="sub">${foot}</p></div>${status}</div>
-    <dl class="kv"><dt>Sign-in email</dt><dd>${esc(login?.email || "—")}</dd><dt>Or registration no.</dt><dd>${esc(m.registration_no || "—")}</dd></dl>
-    <div class="contact-actions"><button class="btn btn-soft" id="issue-access">${icon("key")}${login ? "Reset access code" : "Create login"}</button></div>
-  </div>`;
-}
-
-function accessMessage(c) {
-  const who = splitList(c.contact_person)[0] || c.company || "";
-  const signIn = [c.login_email, c.registration_no].filter(Boolean).join("  or  ");
-  return `Hello ${who},
-
-Your Rajasthan Solar Association member account is ready.
-
-Website: ${location.origin}
-Sign in with: ${signIn}
-One-time access code: ${c.access_code}
-
-Use the access code as your password the first time. You will then choose your own password.
-
-Regards,
-Rajasthan Solar Association`;
-}
-
-function showAccessCode(c) {
-  const msg = accessMessage(c);
-  const wa = waNumber(splitList(c.mobile)[0]);
-  openInfo(c.company ? `Access code for ${esc(c.company)}` : "Access code", `
-    <p class="muted" style="margin-top:0">Share this with ${esc(splitList(c.contact_person)[0] || "the member")}. It's shown only once. It works until they set a password, or until you reset it.</p>
-    <div class="code-box">${esc(c.access_code)}</div>
-    <textarea class="message-box" readonly>${esc(msg)}</textarea>
-    <div class="row-actions">
-      <button class="btn btn-primary" id="copy-msg">${icon("copy")}Copy message</button>
-      ${wa ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(msg)}">${icon("chat")}Send on WhatsApp</a>` : ""}
-      ${c.login_email ? `<a class="btn" href="mailto:${esc(c.login_email)}?subject=${encodeURIComponent("Your RSA member account")}&body=${encodeURIComponent(msg)}">${icon("mail")}Email</a>` : ""}
-    </div>`);
-  $("#copy-msg").addEventListener("click", () => copyText(msg));
 }
 
 function editMember(m = null, selfEdit = false) {
-  const fields = MEMBER_FIELDS.filter((f) => isAdmin() || !f.admin).filter((f) => !selfEdit || !["name", "business_area", "status"].includes(f.key));
+  const fields = MEMBER_FIELDS.filter((f) => isStaff() || !f.admin).filter((f) => f.key !== "remarks" || isAdmin()).filter((f) => !selfEdit || !["name", "business_area", "status"].includes(f.key));
   openForm({
     title: m ? (selfEdit ? "Update company details" : "Edit member") : "Add member",
     fields, values: m || {},
@@ -863,7 +907,7 @@ function editMember(m = null, selfEdit = false) {
       }
       toast(m ? "Saved" : "Member added");
     },
-    onDelete: m && isAdmin() ? async () => {
+    onDelete: m && can("members", "delete") && isStaff() ? async () => {
       if (!confirm(`Delete ${m.name}? Their login, if any, is deleted too. Payments stay in Revenue.`)) return false;
       await api(`members/${m.id}`, { method: "DELETE" });
       location.hash = "#/members";
@@ -875,14 +919,13 @@ function editMember(m = null, selfEdit = false) {
 /* =========================================================== generic modules */
 async function modulePage(view, key) {
   const mod = MODULES[key];
-  const admin = isAdmin();
   const ui = (state.ui[key] ||= { q: "", sort: null });
-  const canAdd = admin;
+  const canAdd = can(modOf(key), "create");
   view.innerHTML = `
     ${pageHead({
       icon: mod.icon, title: esc(lbl(key, mod.label)),
       lede: mod.lede,
-      actions: canAdd ? `<button class="btn btn-primary" id="add-btn">${icon("plus")}Add ${mod.singular}</button>` : "",
+      actions: `${can(modOf(key), "export") ? `<button class="btn" id="mod-export">${icon("download")}Download Excel</button>` : ""}${canAdd ? `<button class="btn btn-primary" id="add-btn">${icon("plus")}Add ${mod.singular}</button>` : ""}`,
     })}
     <div class="toolbar">
       <div class="search-box">${icon("search")}<input class="search-input" id="mod-search" type="search" placeholder="Search ${mod.label.toLowerCase()}…" value="${esc(ui.q)}"></div>
@@ -890,8 +933,9 @@ async function modulePage(view, key) {
     </div>
     <div id="mod-list"><div class="muted">Loading…</div></div>`;
   $("#add-btn")?.addEventListener("click", () => openModuleForm(key));
+  $("#mod-export")?.addEventListener("click", () => exportModule(key));
   $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
-  if (admin && mod.fields.some((f) => f.type === "member")) await loadMembers();
+  if (can("members") && mod.fields.some((f) => f.type === "member")) await loadMembers();
   state.rows[key] = await api(key);
   drawModule(key);
 }
@@ -936,15 +980,15 @@ function drawModule(key) {
     summary += ` · ${mod.sum.label} <b>${mod.sum.fmt === "inr" ? inr(total) : num(total) + " MW"}</b>`;
   }
   if (summaryEl) summaryEl.innerHTML = summary;
-  const canAdd = isAdmin();
+  const canAdd = can(modOf(key), "create");
   if (!all.length) {
     list.innerHTML = `<div class="empty"><b>No ${mod.label.toLowerCase()} yet.</b>${canAdd ? `<div class="row-actions" style="justify-content:center"><button class="btn btn-primary" id="empty-add">${icon("plus")}Add ${mod.singular}</button></div>` : ""}</div>`;
     $("#empty-add")?.addEventListener("click", () => openModuleForm(key));
     return;
   }
   if (!rows.length) { list.innerHTML = `<div class="empty">${ui.q ? `Nothing matches “${esc(ui.q)}”.` : "Nothing to show here."}</div>`; return; }
-  let columns = (!isAdmin() && mod.memberColumns) || mod.columns;
-  if (!isAdmin()) columns = columns.filter((c) => !(mod.fields.find((f) => f.key === c) || {}).admin);
+  let columns = (!isStaff() && mod.memberColumns) || mod.columns;
+  if (!isStaff()) columns = columns.filter((c) => !(mod.fields.find((f) => f.key === c) || {}).admin);
   const arrow = (c) => (ui.sort?.col === c ? (ui.sort.dir > 0 ? " ↑" : " ↓") : "");
   list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table>
     <thead><tr>${columns.map((c) => { const f = mod.fields.find((x) => x.key === c); return `<th data-col="${c}" class="${f.type === "number" ? "num" : ""}">${esc(f.label.replace(/ \(.*\)$/, ""))}${arrow(c)}</th>`; }).join("")}</tr></thead>
@@ -963,12 +1007,16 @@ function drawModule(key) {
 
 async function openModuleForm(key, row = null, prefill = {}) {
   const mod = MODULES[key];
+  const section = modOf(key);
   const filesField = mod.fields.find((f) => f.type === "files");
-  if (isAdmin() && mod.fields.some((f) => f.type === "member")) await loadMembers().catch(() => {});
-  const fields = mod.fields.filter((f) => isAdmin() || !f.admin);
+  if (can("members") && mod.fields.some((f) => f.type === "member")) await loadMembers().catch(() => {});
+  const fields = mod.fields.filter((f) => isStaff() || !f.admin)
+    // Only people with the Approve right can change an expense's status.
+    .map((f) => (key === "expenses" && f.key === "status" && !can("expenses", "approve") ? { ...f, disabled: true, hint: "Only people who can approve expenses can change this." } : f));
+  const readOnly = row ? !can(section, "edit") : !can(section, "create");
   openForm({
-    title: row ? `Edit ${mod.singular}` : `Add ${mod.singular}`,
-    fields, values: row || prefill,
+    title: readOnly ? mod.singular[0].toUpperCase() + mod.singular.slice(1) : row ? `Edit ${mod.singular}` : `Add ${mod.singular}`,
+    fields, values: row || prefill, readOnly,
     onSave: async (data) => {
       const saved = row ? await api(`${key}/${row.id}`, { method: "PUT", body: data }) : await api(key, { method: "POST", body: data });
       const picked = filesField ? [...($("#f-" + filesField.key)?.files || [])] : [];
@@ -990,7 +1038,7 @@ async function openModuleForm(key, row = null, prefill = {}) {
       }
       toast(row ? "Saved" : `${mod.singular[0].toUpperCase()}${mod.singular.slice(1)} added${picked.length ? ` with ${picked.length} file${picked.length > 1 ? "s" : ""}` : ""}`);
     },
-    onDelete: row ? async () => {
+    onDelete: row && can(section, "delete") ? async () => {
       if (!confirm(`Delete “${row[mod.titleKey] || mod.singular}”? This can't be undone.`)) return false;
       await api(`${key}/${row.id}`, { method: "DELETE" });
       toast("Deleted");
@@ -1004,8 +1052,20 @@ async function openModuleForm(key, row = null, prefill = {}) {
       $("#att-chosen").textContent = big.length ? `Too large (over 95 MB): ${big.map((f) => f.name).join(", ")}` : n ? `${n} new file${n > 1 ? "s" : ""} will upload when you save: ${[...input.files].map((f) => f.name).join(", ")}` : "No new files chosen";
       if (big.length) input.value = "";
     });
-    if (row) drawAttachments(row.id);
+    if (row) drawAttachments(row.id, !readOnly);
+    if (readOnly) $(".att-pick")?.remove();
   }
+}
+
+// Download Excel (CSV) of a section's table, in the order shown.
+function exportModule(key) {
+  const mod = MODULES[key];
+  const fields = mod.fields.filter((f) => f.type !== "files" && (isStaff() || !f.admin));
+  const rows = state.rows[key] || [];
+  downloadCsv(`rsa-${lbl(key, mod.label).toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${todayISO()}.csv`, [
+    fields.map((f) => f.label),
+    ...rows.map((r) => fields.map((f) => (f.type === "member" ? memberName(r[f.key]) : r[f.key] ?? ""))),
+  ]);
 }
 
 /* =========================================================== BRE 26 */
@@ -1030,7 +1090,7 @@ async function brePage(view, tab) {
   if (!BRE_TABS.some(([k]) => k === tab)) tab = "overview";
   const [, label] = BRE_TABS.find(([k]) => k === tab);
   view.innerHTML = `
-    ${pageHead({ icon: "ticket", title: esc(lbl("bre26", "BRE 26")), lede: "Stalls, speakers, agenda, team and guests for BRE 2026." , actions: tab === "overview" ? "" : `<button class="btn" id="bre-print">${icon("printer")}Print</button>` })}
+    ${pageHead({ icon: "ticket", title: esc(lbl("bre26", "BRE 26")), lede: "Stalls, speakers, agenda, team and guests for BRE 2026." , actions: tab === "overview" || !can("bre26", "export") ? "" : `<button class="btn" id="bre-print">${icon("printer")}Print</button>` })}
     <nav class="tabs bre-tabs" aria-label="BRE 26 sections">${BRE_TABS.map(([k, l, ic]) =>
       `<a href="#/bre26/${k}" class="${k === tab ? "active" : ""}" ${k === tab ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>
     <div id="bre-body" data-print-title="${esc(lbl("bre26", "BRE 26"))} · ${esc(label)}"><div class="muted">Loading…</div></div>`;
@@ -1053,12 +1113,14 @@ async function breTable(body, key, extraTools = "") {
       <div class="search-box">${icon("search")}<input class="search-input" id="mod-search" type="search" placeholder="Search ${mod.label.toLowerCase()}…" value="${esc(ui.q)}"></div>
       <span class="summary" id="mod-summary"></span>
       <span class="spacer"></span>${extraTools}
-      <button class="btn btn-primary" id="bre-add">${icon("plus")}Add ${mod.singular}</button>
+      ${can(modOf(key), "export") ? `<button class="btn" id="mod-export">${icon("download")}Download Excel</button>` : ""}
+      ${can(modOf(key), "create") ? `<button class="btn btn-primary" id="bre-add">${icon("plus")}Add ${mod.singular}</button>` : ""}
     </div>
     <div id="mod-list"><div class="muted">Loading…</div></div>`;
-  $("#bre-add").addEventListener("click", () => openModuleForm(key));
+  $("#bre-add")?.addEventListener("click", () => openModuleForm(key));
+  $("#mod-export")?.addEventListener("click", () => exportModule(key));
   $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
-  if (mod.fields.some((f) => f.type === "member")) await loadMembers();
+  if (can("members") && mod.fields.some((f) => f.type === "member")) await loadMembers();
   const rows = await api(key);
   if (!body.isConnected) return;
   state.rows[key] = rows;
@@ -1111,7 +1173,7 @@ function bindStallGrid(stalls) {
 async function breStalls(body) {
   const key = "bre_stalls";
   const ui = (state.ui[key] ||= { q: "", sort: null, only: "" });
-  await loadMembers();
+  if (can("members")) await loadMembers();
   const fresh = await api(key);
   if (!body.isConnected) return;
   state.rows[key] = fresh;
@@ -1120,8 +1182,8 @@ async function breStalls(body) {
   body.innerHTML = `
     <div class="card card-pad stall-card">
       <div class="card-title-row"><h3>Stall map</h3>${stallLegend(all)}
-        <span class="spacer"></span><button class="btn btn-sm no-print" id="stall-bulk">${icon("plus")}Add stalls</button>
-        <button class="btn btn-sm btn-primary no-print" id="bre-add">${icon("plus")}Add one stall</button></div>
+        <span class="spacer"></span>${can("bre26", "create") ? `<button class="btn btn-sm no-print" id="stall-bulk">${icon("plus")}Add stalls</button>
+        <button class="btn btn-sm btn-primary no-print" id="bre-add">${icon("plus")}Add one stall</button>` : ""}</div>
       ${all.length ? stallGrid(all) : `<div class="empty"><b>No stalls yet.</b><br>Use <b>Add stalls</b> to create them in one go (for example A1 to A40), then mark each one as booked.</div>`}
     </div>
     <div class="toolbar">
@@ -1133,8 +1195,8 @@ async function breStalls(body) {
   bindStallGrid(all);
   $$("[data-only]").forEach((b) => b.addEventListener("click", () => { ui.only = b.dataset.only; breStalls(body); }));
   $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
-  $("#bre-add").addEventListener("click", () => openModuleForm(key));
-  $("#stall-bulk").addEventListener("click", () => openForm({
+  $("#bre-add")?.addEventListener("click", () => openModuleForm(key));
+  $("#stall-bulk")?.addEventListener("click", () => openForm({
     title: "Add stalls",
     fields: [
       { key: "prefix", label: "Stall number prefix", placeholder: "e.g. A", hint: "Leave empty for plain numbers" },
@@ -1160,7 +1222,7 @@ async function breAgenda(body, venue) {
     const rows = sessions.filter((r) => r.day === day);
     return `<section class="card agenda-day">
       <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "item" : "items"}</span>
-        <button class="btn btn-sm no-print" data-add-day="${day}">${icon("plus")}Add</button></header>
+        ${can("bre26", "create") ? `<button class="btn btn-sm no-print" data-add-day="${day}">${icon("plus")}Add</button>` : ""}</header>
       ${rows.length ? rows.map((r) => `<button type="button" class="slot" data-session="${r.id}">
           <span class="slot-time">${r.start_time ? `${time(r.start_time)}${r.end_time ? `<br><span class="muted">${time(r.end_time)}</span>` : ""}` : '<span class="muted">Time TBD</span>'}</span>
           <span class="slot-body"><b>${esc(r.title)}</b>
@@ -1193,11 +1255,12 @@ async function brePeople(body, key) {
       <div class="search-box">${icon("search")}<input class="search-input" id="people-search" type="search" placeholder="Search ${mod.label.toLowerCase()}…" value="${esc(ui.q)}"></div>
       <span class="summary">${rows.length ? `<b>${rows.length}</b> ${rows.length === 1 ? mod.singular : mod.singular + "s"}${guests ? "" : ` · ${rows.filter((r) => r.status === "Confirmed").length} confirmed`}` : ""}</span>
       <span class="spacer"></span>
-      <button class="btn btn-primary" id="bre-add">${icon("plus")}Add ${mod.singular}</button>
+      ${can("bre26", "create") ? `<button class="btn btn-primary" id="bre-add">${icon("plus")}Add ${mod.singular}</button>` : ""}
     </div>
     <input type="file" id="photo-pick" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
     <div id="people"></div>`;
-  $("#bre-add").addEventListener("click", () => openModuleForm(key, null, guests ? { sort_order: rows.length + 1 } : {}));
+  $("#bre-add")?.addEventListener("click", () => openModuleForm(key, null, guests ? { sort_order: rows.length + 1 } : {}));
+  const editPhotos = can("bre26", "edit");
   let photoFor = null;
   $("#photo-pick").addEventListener("change", async (e) => {
     const file = e.target.files[0];
@@ -1226,8 +1289,8 @@ async function brePeople(body, key) {
     if (!list.length) { box.innerHTML = `<div class="empty">Nothing matches “${esc(ui.q)}”.</div>`; return; }
     box.innerHTML = `<div class="people-grid ${guests ? "guests" : ""}">${list.map((r, i) => `
       <article class="card person" data-person="${r.id}">
-        <button type="button" class="photo ${r.photo_key ? "has" : ""}" data-photo="${r.id}" title="${r.photo_key ? "Change photo" : "Add photo"}">
-          ${r.photo_key ? `<img src="/api/bre-photo/${key}/${r.id}?v=${encodeURIComponent(r.photo_key)}" alt="Photo of ${esc(r.name)}" loading="lazy">` : `<span class="ph">${icon("camera")}<span>Add photo</span></span>`}
+        <button type="button" class="photo ${r.photo_key ? "has" : ""}" ${editPhotos ? `data-photo="${r.id}" title="${r.photo_key ? "Change photo" : "Add photo"}"` : "disabled"}>
+          ${r.photo_key ? `<img src="/api/bre-photo/${key}/${r.id}?v=${encodeURIComponent(r.photo_key)}" alt="Photo of ${esc(r.name)}" loading="lazy">` : `<span class="ph">${icon("camera")}<span>${editPhotos ? "Add photo" : "Photo"}</span></span>`}
         </button>
         <div class="person-body">
           ${guests ? `<span class="order">${r.sort_order ?? i + 1}</span>` : ""}
@@ -1237,8 +1300,8 @@ async function brePeople(body, key) {
           ${!guests && (r.panel || r.day) ? `<div class="small panel-line">${icon("chat")}${esc([r.panel, r.day].filter(Boolean).join(" · "))}</div>` : ""}
           <div class="person-foot no-print">${pill(r.status)}
             <span class="spacer"></span>
-            ${r.photo_key ? `<button class="icon-btn" data-unphoto="${r.id}" title="Remove photo">${icon("trash")}</button>` : ""}
-            <button class="icon-btn" data-edit="${r.id}" title="Edit">${icon("edit")}</button></div>
+            ${r.photo_key && editPhotos ? `<button class="icon-btn" data-unphoto="${r.id}" title="Remove photo">${icon("trash")}</button>` : ""}
+            <button class="icon-btn" data-edit="${r.id}" title="${editPhotos ? "Edit" : "Details"}">${icon(editPhotos ? "edit" : "eye")}</button></div>
         </div>
       </article>`).join("")}</div>`;
     $$("[data-photo]").forEach((b) => b.addEventListener("click", () => { photoFor = Number(b.dataset.photo); $("#photo-pick").click(); }));
@@ -1266,13 +1329,13 @@ async function reviewPage(view, tab) {
   const title = lbl("review", "Department Review");
   view.innerHTML = `
     ${pageHead({ icon: "clipboard", title: esc(title), lede: "One report per department per day: its updates, health, open issues and the head's remarks.",
-      actions: tab === "departments" ? "" : `<button class="btn" id="rv-print">${icon("printer")}Print / PDF</button>${tab === "summary" ? `<button class="btn" id="rv-csv">${icon("download")}Download Excel</button>` : ""}` })}
+      actions: tab === "departments" || !can("review", "export") ? "" : `<button class="btn" id="rv-print">${icon("printer")}Print / PDF</button>${tab === "summary" ? `<button class="btn" id="rv-csv">${icon("download")}Download Excel</button>` : ""}` })}
     <nav class="tabs bre-tabs" aria-label="${esc(title)} sections">${REVIEW_TABS.map(([k, l, ic]) =>
       `<a href="#/review/${k}" class="${k === tab ? "active" : ""}" ${k === tab ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>
     <div id="rv-body" data-print-title="${esc(title)} · ${esc(REVIEW_TABS.find(([k]) => k === tab)[1])}"><div class="muted">Loading…</div></div>`;
   $("#rv-print")?.addEventListener("click", () => window.print());
   const body = $("#rv-body");
-  const [depts, employees] = await Promise.all([api("review_departments"), api("employees").catch(() => [])]);
+  const [depts, employees] = await Promise.all([api("review_departments"), can("employees") ? api("employees").catch(() => []) : []]);
   if (!body.isConnected) return;
   MODULES.review_departments.fields.find((f) => f.key === "head").options = employees.filter((e) => e.status !== "Left").map((e) => e.name);
   if (tab === "departments") return breTable(body, "review_departments");
@@ -1308,7 +1371,7 @@ async function reviewSummary(body, depts, ui) {
     </div>
     <div id="rv-mode"></div>`;
   $$("[data-mode]").forEach((b) => b.addEventListener("click", () => { ui.mode = b.dataset.mode; reviewSummary(body, depts, ui); }));
-  $("#rv-csv").onclick = () => (ui.mode === "month" ? monthCsv() : dayCsv());
+  if ($("#rv-csv")) $("#rv-csv").onclick = () => (ui.mode === "month" ? monthCsv() : dayCsv());
 
   const dayCsv = () => downloadCsv(`department-review-${ui.date}.csv`, [
     ["Department", "Head", "Date", "Status", "Health", "Updates", "Open issues", "Head's remarks"],
@@ -1346,7 +1409,7 @@ async function reviewSummary(body, depts, ui) {
     $("#rv-date").addEventListener("change", (e) => { if (e.target.value) { ui.date = e.target.value; reviewSummary(body, depts, ui); } });
     $("#rv-compare").addEventListener("change", (e) => { ui.compare = e.target.value; reviewSummary(body, depts, ui); });
     $("#rv-clear")?.addEventListener("click", () => { ui.compare = ""; reviewSummary(body, depts, ui); });
-    $$("[data-dept]").forEach((tr) => tr.addEventListener("click", () => openReport(depts.find((d) => d.id === Number(tr.dataset.dept)), ui.date, t.get(Number(tr.dataset.dept)), () => reviewSummary(body, depts, ui))));
+    $$("[data-dept]").forEach((tr) => tr.addEventListener("click", () => (t.get(Number(tr.dataset.dept)) || can("review", "create")) && openReport(depts.find((d) => d.id === Number(tr.dataset.dept)), ui.date, t.get(Number(tr.dataset.dept)), () => reviewSummary(body, depts, ui))));
     return;
   }
 
@@ -1411,7 +1474,7 @@ async function reviewReports(body, depts, ui) {
           ${r.open_issues ? `<p class="small issue">${icon("alert")}${esc(r.open_issues)}</p>` : ""}
           <p class="muted small">${r.status === "Submitted" ? `Submitted${r.submitted_at ? " " + esc(fmtDate(r.submitted_at.slice(0, 10))) : ""}` : "Draft saved"}${r.filed_by ? ` by ${esc(r.filed_by)}` : ""}</p>`
           : '<p class="muted small">No report filed for this day.</p>'}
-        <button class="btn ${r ? "" : "btn-primary"} btn-block no-print" data-file="${d.id}">${icon(r ? "edit" : "plus")}${r ? (r.status === "Submitted" ? "View / edit report" : "Continue draft") : "File report"}</button>
+        ${r || can("review", "create") ? `<button class="btn ${r ? "" : "btn-primary"} btn-block no-print" data-file="${d.id}">${icon(r ? (can("review", "edit") ? "edit" : "eye") : "plus")}${r ? (!can("review", "edit") ? "View report" : r.status === "Submitted" ? "View / edit report" : "Continue draft") : "File report"}</button>` : ""}
       </article>`;
     }).join("")}</div>`;
   $("#rr-date").addEventListener("change", (e) => { if (e.target.value) { ui.date = e.target.value; reviewReports(body, depts, ui); } });
@@ -1428,6 +1491,7 @@ function openReport(dept, date, report, onDone) {
     dlg = Object.assign(document.createElement("dialog"), { id: "report-dialog", className: "dialog report-modal" });
     document.body.append(dlg);
   }
+  const canSave = report ? can("review", "edit") : can("review", "create") || can("review", "edit");
   const defaults = String(dept.items || "").split("\n").map((x) => x.trim()).filter(Boolean).map((label) => ({ label, value: "", info: "" }));
   let items = report?.items?.length ? report.items.map((x) => ({ ...x })) : defaults;
   if (!items.length) items = [{ label: "", value: "", info: "" }];
@@ -1454,17 +1518,19 @@ function openReport(dept, date, report, onDone) {
       <p class="form-error" id="rp-error"></p>
     </div>
     <footer class="dialog-foot rp-foot">
-      ${report ? `<button type="button" class="btn danger" id="rp-delete">${icon("trash")}Delete</button><span class="spacer"></span>` : '<span class="spacer"></span>'}
-      <button type="button" class="btn" data-rp-close>Cancel</button>
-      <button type="button" class="btn" id="rp-draft">${icon("file")}Save draft</button>
-      <button type="button" class="btn btn-primary" id="rp-submit">${icon("check")}Submit</button>
+      ${report && can("review", "delete") ? `<button type="button" class="btn danger" id="rp-delete">${icon("trash")}Delete</button><span class="spacer"></span>` : '<span class="spacer"></span>'}
+      <button type="button" class="btn" data-rp-close>${canSave ? "Cancel" : "Close"}</button>
+      ${canSave ? `<button type="button" class="btn" id="rp-draft">${icon("file")}Save draft</button>
+      <button type="button" class="btn btn-primary" id="rp-submit">${icon("check")}Submit</button>` : ""}
     </footer></form>`;
+  if (!canSave) $$("#report-dialog input, #report-dialog select, #report-dialog textarea").forEach((el) => (el.disabled = true));
+  if (!canSave) $$("#report-dialog [data-del], #rp-add").forEach((el) => el.remove());
   const redraw = (list) => { $("#rp-items").innerHTML = list.map(row).join(""); bindDel(); };
   const bindDel = () => $$("#report-dialog [data-del]").forEach((b) => b.addEventListener("click", () => {
     const list = collect(); list.splice(Number(b.dataset.del), 1); redraw(list.length ? list : [{ label: "", value: "", info: "" }]);
   }));
   bindDel();
-  $("#rp-add").addEventListener("click", () => { redraw([...collect(), { label: "", value: "", info: "" }]); $$("#report-dialog .rp-label").at(-1).focus(); });
+  $("#rp-add")?.addEventListener("click", () => { redraw([...collect(), { label: "", value: "", info: "" }]); $$("#report-dialog .rp-label").at(-1).focus(); });
   $$("#report-dialog [data-rp-close]").forEach((b) => b.addEventListener("click", () => dlg.close()));
   const save = async (status, btn) => {
     $("#rp-error").textContent = "";
@@ -1478,8 +1544,8 @@ function openReport(dept, date, report, onDone) {
       onDone();
     } catch (e) { $("#rp-error").textContent = e.message; } finally { btn.disabled = false; }
   };
-  $("#rp-draft").addEventListener("click", (e) => save("Draft", e.currentTarget));
-  $("#rp-submit").addEventListener("click", (e) => save("Submitted", e.currentTarget));
+  $("#rp-draft")?.addEventListener("click", (e) => save("Draft", e.currentTarget));
+  $("#rp-submit")?.addEventListener("click", (e) => save("Submitted", e.currentTarget));
   $("#rp-delete")?.addEventListener("click", async () => {
     if (!confirm(`Delete the ${dept.name} report for ${longDate(date)}?`)) return;
     try { await api(`review/reports/${report.id}`, { method: "DELETE" }); toast("Report deleted"); dlg.close(); onDone(); } catch (e) { $("#rp-error").textContent = e.message; }
@@ -1498,7 +1564,7 @@ function uploadAttachment(expenseId, file) {
   });
 }
 
-async function drawAttachments(expenseId) {
+async function drawAttachments(expenseId, editable = true) {
   const box = $("#att-list");
   if (!box) return;
   box.innerHTML = '<span class="muted small">Loading files…</span>';
@@ -1509,7 +1575,7 @@ async function drawAttachments(expenseId) {
       <a href="/api/expense-files/${expenseId}/${f.id}" target="_blank" rel="noopener">${esc(f.file_name)}</a>
       <span class="muted small">${fmtSize(f.size_bytes || 0)}</span>
       <a class="icon-btn" href="/api/expense-files/${expenseId}/${f.id}?download=1" title="Download">${icon("download")}</a>
-      <button type="button" class="icon-btn" data-att-del="${f.id}" title="Delete file">${icon("trash")}</button></div>`).join("")
+      ${editable ? `<button type="button" class="icon-btn" data-att-del="${f.id}" title="Delete file">${icon("trash")}</button>` : ""}</div>`).join("")
     : '<span class="muted small">No files attached yet.</span>';
   box.querySelectorAll("[data-att-del]").forEach((b) => b.addEventListener("click", async () => {
     if (!confirm("Delete this file?")) return;
@@ -1548,8 +1614,8 @@ function fieldHtml(f, value) {
   return `<div class="field ${f.full ? "full" : ""}"><label for="${id}">${esc(f.label)}${req}</label>${input}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
 }
 
-function openForm({ title, fields, values = {}, onSave, onDelete = null, saveLabel = "Save" }) {
-  formCtx = { fields, onSave, onDelete };
+function openForm({ title, fields, values = {}, onSave, onDelete = null, saveLabel = "Save", readOnly = false }) {
+  formCtx = { fields, onSave, onDelete, readOnly };
   $("#dialog-title").textContent = title;
   $("#form-fields").innerHTML = fields.map((f) => {
     const def = typeof f.default === "function" ? f.default() : f.default;
@@ -1558,16 +1624,22 @@ function openForm({ title, fields, values = {}, onSave, onDelete = null, saveLab
   $("#form-error").textContent = "";
   $("#delete-btn").hidden = !onDelete;
   $("#save-btn").textContent = saveLabel;
+  $("#save-btn").hidden = readOnly;
+  $$("#form-fields input, #form-fields select, #form-fields textarea").forEach((el) => {
+    const f = fields.find((x) => "f-" + x.key === el.id);
+    if (readOnly || f?.disabled) el.disabled = true;
+  });
   $("#dialog").showModal();
   $("#form-fields input, #form-fields select, #form-fields textarea")?.focus();
 }
 
 $("#form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const { fields, onSave } = formCtx;
+  const { fields, onSave, readOnly } = formCtx;
+  if (readOnly) return;
   const data = {};
   for (const f of fields) {
-    if (f.type === "files") continue;
+    if (f.type === "files" || f.disabled) continue;
     const el = $("#form").elements[f.key];
     let v = el.value.trim();
     if (f.required && !v) { $("#form-error").textContent = `${f.label} is required.`; el.focus(); return; }
@@ -1607,60 +1679,394 @@ async function afterChange() {
   render();
 }
 
-/* =========================================================== logins & access */
+/* =========================================================== users & access */
+const avatarHtml = (u, cls = "") => u.has_photo
+  ? `<span class="avatar ${cls}"><img src="/api/profile/photo?user=${u.id}" alt="" loading="lazy"></span>`
+  : `<span class="avatar ${cls}">${esc(initials(u.name || u.email))}</span>`;
+
 async function accessPage(view) {
   const ui = (state.ui.access ||= { q: "", filter: "All" });
   view.innerHTML = `
-    ${pageHead({ icon: "shield", title: esc(lbl("access", "Logins & access")), lede: "Admins have full access. Members see the member directory, shared documents and their own company only.",
-      actions: `<button class="btn btn-primary" id="add-admin">${icon("plus")}Add admin</button>` })}
+    ${pageHead({ icon: "shield", title: esc(lbl("access", "Users & access")),
+      lede: "RSA admins and employees who can sign in. What each employee can do comes from their roles. Member-company logins are switched off for now.",
+      actions: `<a class="btn" href="#/roles">${icon("key")}Role management</a><button class="btn btn-primary" id="add-user">${icon("plus")}Add user</button>` })}
     <div class="toolbar">
-      <div class="search-box">${icon("search")}<input class="search-input" id="u-search" type="search" placeholder="Search name, company, email…" value="${esc(ui.q)}"></div>
+      <div class="search-box">${icon("search")}<input class="search-input" id="u-search" type="search" placeholder="Search name, email, employee ID…" value="${esc(ui.q)}"></div>
       <div class="chips" id="u-chips"></div><span class="summary" id="u-summary"></span>
     </div>
     <div id="u-list"><div class="muted">Loading…</div></div>`;
-  const users = await api("users");
-  const statusOf = (u) => (!u.active ? "Disabled" : !u.has_password ? "Awaiting first sign-in" : "Active");
+  const [users, rolesData] = await Promise.all([api("users"), api("roles")]);
+  if (!$("#u-list")) return;
+  const roles = rolesData.roles;
+  const roleName = new Map(roles.map((r) => [r.id, r.name]));
+  const statusOf = (u) => (!u.active ? "Disabled" : u.must_change_password ? "Default password" : "Active");
   const draw = () => {
     const q = ui.q.toLowerCase();
-    const base = users.filter((u) => !q || [u.name, u.email, u.company, u.registration_no].join(" ").toLowerCase().includes(q));
-    const groups = { All: base, Admins: base.filter((u) => u.role === "admin"), Members: base.filter((u) => u.role === "member"), "Awaiting first sign-in": base.filter((u) => statusOf(u) === "Awaiting first sign-in") };
+    const base = users.filter((u) => !q || [u.name, u.email, u.employee_code, u.phone].join(" ").toLowerCase().includes(q));
+    const groups = {
+      All: base,
+      "Super Admin": base.filter((u) => u.role === "admin"),
+      Employees: base.filter((u) => u.role === "staff"),
+      "On default password": base.filter((u) => u.active && u.must_change_password),
+      Disabled: base.filter((u) => !u.active),
+    };
+    if (!groups[ui.filter]) ui.filter = "All";
     $("#u-chips").innerHTML = Object.keys(groups).map((g) => `<button class="chip ${ui.filter === g ? "on" : ""}" data-g="${g}">${g}<span>${groups[g].length}</span></button>`).join("");
     $$("#u-chips .chip").forEach((b) => b.addEventListener("click", () => { ui.filter = b.dataset.g; draw(); }));
     const rows = groups[ui.filter];
-    $("#u-summary").innerHTML = `<b>${rows.length}</b> logins`;
-    if (!users.length) { $("#u-list").innerHTML = '<div class="empty">No logins yet.</div>'; return; }
-    $("#u-list").innerHTML = `<div class="card table-card"><div class="table-wrap"><table>
-      <thead><tr><th>Name</th><th>Company</th><th>Signs in with</th><th>Role</th><th>Status</th><th>Last sign-in</th><th class="num">Actions</th></tr></thead>
+    $("#u-summary").innerHTML = `<b>${rows.length}</b> user${rows.length === 1 ? "" : "s"}`;
+    if (!rows.length) { $("#u-list").innerHTML = '<div class="empty">No users match.</div>'; return; }
+    $("#u-list").innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="users-table">
+      <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>Status</th><th>Last sign-in</th><th class="num">Actions</th></tr></thead>
       <tbody>${rows.map((u) => `<tr data-id="${u.id}">
-        <td><span class="t">${esc(u.name || "—")}</span></td>
-        <td class="wrap">${u.member_id ? `<a href="#/members/${u.member_id}" onclick="event.stopPropagation()">${esc(u.company || "")}</a>` : '<span class="muted">RSA secretariat</span>'}</td>
-        <td><div>${esc(u.email || "")}</div>${u.registration_no ? `<div class="s">${esc(u.registration_no)}</div>` : ""}</td>
-        <td>${u.role === "admin" ? '<span class="pill">Admin</span>' : '<span class="pill gray">Member</span>'}</td>
-        <td>${pill(statusOf(u) === "Awaiting first sign-in" ? "Pending" : statusOf(u) === "Disabled" ? "Inactive" : "Active").replace(/>(Pending|Inactive|Active)</, `>${statusOf(u)}<`)}</td>
-        <td class="nowrap">${u.last_login_at ? fmtDate(u.last_login_at) : dash}</td>
-        <td class="num nowrap">${u.id === state.user.id ? '<span class="muted small">You</span>' : `
-          <button class="btn btn-sm" data-reset="${u.id}">${icon("key")}New code</button>
-          <button class="btn btn-sm" data-toggle="${u.id}">${u.active ? "Disable" : "Enable"}</button>`}</td>
+        <td><div class="user-cell">${avatarHtml(u, "sm")}<div><span class="t">${esc(u.name || "—")}</span>${u.employee_code ? `<div class="s">${esc(u.employee_code)}</div>` : ""}</div></div></td>
+        <td><div>${esc(u.email || "")}</div>${u.phone ? `<div class="s">${esc(u.phone)}</div>` : ""}</td>
+        <td class="wrap">${u.role === "admin" ? `<span class="pill">${icon("lock")}Super Admin</span>` : ""}${u.role_ids.map((id) => `<span class="pill gray">${esc(roleName.get(id) || "")}</span>`).join(" ")}${u.role !== "admin" && !u.role_ids.length ? '<span class="muted small">No role: sees only their profile</span>' : ""}</td>
+        <td>${statusOf(u) === "Active" ? pill("Active") : statusOf(u) === "Disabled" ? '<span class="pill gray">Disabled</span>' : '<span class="pill amber">Default password</span>'}</td>
+        <td class="nowrap">${u.last_login_at ? fmtDate(u.last_login_at) : '<span class="muted small">Never</span>'}</td>
+        <td class="num nowrap"><div class="doc-actions">
+          <button class="btn btn-sm" data-edit="${u.id}">${icon("edit")}Edit</button>
+          ${u.id === state.user.id ? '<span class="muted small you">You</span>' : `
+          <button class="btn btn-sm icon-only" data-pw="${u.id}" title="Reset password" aria-label="Reset password">${icon("key")}</button>
+          <button class="btn btn-sm" data-toggle="${u.id}">${u.active ? "Disable" : "Enable"}</button>`}
+        </div></td>
       </tr>`).join("")}</tbody></table></div></div>`;
-    $$("#u-list tbody tr").forEach((tr) => tr.style.cursor = "default");
-    $$("[data-reset]").forEach((b) => b.addEventListener("click", async () => {
-      if (!confirm("Issue a new one-time access code? Their current password stops working.")) return;
-      try { showAccessCode(await api(`users/${b.dataset.reset}/reset`, { method: "POST", body: {} })); render(); } catch (e) { toast(e.message, true); }
-    }));
+    $$("#u-list tbody tr").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("button,a")) editUser(users.find((u) => u.id === Number(tr.dataset.id)), roles); }));
+    $$("[data-edit]").forEach((b) => b.addEventListener("click", () => editUser(users.find((u) => u.id === Number(b.dataset.edit)), roles)));
+    $$("[data-pw]").forEach((b) => b.addEventListener("click", () => resetUserPassword(users.find((u) => u.id === Number(b.dataset.pw)))));
     $$("[data-toggle]").forEach((b) => b.addEventListener("click", async () => {
       const u = users.find((x) => x.id === Number(b.dataset.toggle));
+      if (u.active && !confirm(`Disable ${u.name || u.email}? They're signed out and can't sign in until you enable the login again.`)) return;
       try { await api(`users/${u.id}`, { method: "PUT", body: { active: !u.active } }); toast(u.active ? "Login disabled" : "Login enabled"); render(); } catch (e) { toast(e.message, true); }
     }));
   };
   $("#u-search").addEventListener("input", (e) => { ui.q = e.target.value; draw(); });
-  $("#add-admin").addEventListener("click", () => openForm({
-    title: "Add admin login",
-    fields: [{ key: "name", label: "Full name", required: true }, { key: "email", label: "Email", type: "email", required: true }],
-    saveLabel: "Create login",
-    onSave: async (d) => { const c = await api("users", { method: "POST", body: d }); setTimeout(() => showAccessCode({ ...c, contact_person: d.name }), 50); },
-  }));
+  $("#add-user").addEventListener("click", () => editUser(null, roles));
   draw();
 }
+
+// Add or edit a user: details, Super Admin, roles.
+function editUser(u, roles) {
+  const isNew = !u;
+  const self = u && u.id === state.user.id;
+  const employee = roles.find((r) => r.name === "Employee");
+  const chosen = new Set(u ? u.role_ids : employee ? [employee.id] : []);
+  openInfo(isNew ? "Add user" : `Edit ${esc(u.name || u.email)}`, `
+    <form id="user-form" class="form-grid user-form" novalidate>
+      <div class="field"><label for="uf-name">Full name <span class="req">*</span></label><input id="uf-name" value="${esc(u?.name || "")}" required></div>
+      <div class="field"><label for="uf-email">Email (used to sign in) <span class="req">*</span></label><input id="uf-email" type="email" value="${esc(u?.email || "")}" required></div>
+      <div class="field"><label for="uf-phone">Phone</label><input id="uf-phone" type="tel" value="${esc(u?.phone || "")}"></div>
+      <div class="field"><label for="uf-code">Employee ID</label><input id="uf-code" value="${esc(u?.employee_code || "")}" placeholder="e.g. RSA-1001"></div>
+      ${isNew ? `<div class="field full"><label for="uf-pw">Password</label><input id="uf-pw" value="RSA@123" autocomplete="off"><span class="hint">Share it with them. They're asked to change it in My profile after signing in.</span></div>` : ""}
+      <div class="field full">
+        <label>Access</label>
+        <label class="check-row"><input type="checkbox" id="uf-super" ${u?.role === "admin" ? "checked" : ""} ${self ? "disabled" : ""}><span><b>Super Admin</b> <span class="muted">· full access to everything, including users and roles</span></span></label>
+        <div id="uf-roles" class="role-checks">${roles.length ? roles.map((r) => `<label class="check-row"><input type="checkbox" value="${r.id}" ${chosen.has(r.id) ? "checked" : ""}><span><b>${esc(r.name)}</b>${r.description ? ` <span class="muted">· ${esc(r.description)}</span>` : ""}</span></label>`).join("")
+          : '<p class="muted small">No roles yet. <a href="#/roles">Create a role</a> first.</p>'}</div>
+        <span class="hint">An employee's access is the combination of all their roles. Everyone can open My profile.</span>
+      </div>
+      <p class="form-error full" id="uf-error"></p>
+      <div class="row-actions full">
+        ${!isNew && !self ? `<button type="button" class="btn btn-danger" id="uf-delete">${icon("trash")}Delete login</button><span class="spacer"></span>` : '<span class="spacer"></span>'}
+        <button type="button" class="btn" data-uf-cancel>Cancel</button>
+        <button type="submit" class="btn btn-primary">${isNew ? "Create user" : "Save"}</button>
+      </div>
+    </form>`);
+  const syncRoles = () => { $("#uf-roles").classList.toggle("dim", $("#uf-super").checked); };
+  $("#uf-super").addEventListener("change", syncRoles);
+  syncRoles();
+  $("[data-uf-cancel]").addEventListener("click", () => $("#info-dialog").close());
+  $("#uf-delete")?.addEventListener("click", async () => {
+    if (!confirm(`Delete the login of ${u.name || u.email}? They can't sign in any more. Their work in RSA Connect stays.`)) return;
+    try { await api(`users/${u.id}`, { method: "DELETE" }); $("#info-dialog").close(); toast("Login deleted"); refreshCounts(); render(); } catch (e) { $("#uf-error").textContent = e.message; }
+  });
+  $("#user-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = {
+      name: $("#uf-name").value.trim(), email: $("#uf-email").value.trim(), phone: $("#uf-phone").value.trim(),
+      employee_code: $("#uf-code").value.trim(), super_admin: $("#uf-super").checked,
+      role_ids: $$("#uf-roles input:checked").map((x) => Number(x.value)),
+    };
+    if (!body.name) return ($("#uf-error").textContent = "Enter the full name.");
+    if (!body.email) return ($("#uf-error").textContent = "Enter the email.");
+    if (self) delete body.super_admin;
+    const btn = e.submitter;
+    btn.disabled = true;
+    try {
+      if (isNew) {
+        const r = await api("users", { method: "POST", body: { ...body, password: $("#uf-pw").value } });
+        $("#info-dialog").close();
+        showSignInDetails(body.name, r.email, r.password);
+        refreshCounts();
+      } else {
+        await api(`users/${u.id}`, { method: "PUT", body });
+        $("#info-dialog").close();
+        toast("Saved");
+      }
+      if (self) state.user.name = body.name, paintUser();
+      render();
+    } catch (ex) { $("#uf-error").textContent = ex.message; } finally { btn.disabled = false; }
+  });
+}
+
+function resetUserPassword(u) {
+  openInfo(`Reset password · ${esc(u.name || u.email)}`, `
+    <form id="pw-reset-form" novalidate>
+      <p class="muted" style="margin-top:0">Set a new password and share it with ${esc(u.name || "them")}, or email them a link to choose their own.</p>
+      <div class="field"><label for="pr-pw">New password</label><input id="pr-pw" value="RSA@123" autocomplete="off"><span class="hint">They're signed out everywhere and asked to change it after signing in.</span></div>
+      <p class="form-error" id="pr-error"></p>
+      <div class="row-actions">
+        <button type="submit" class="btn btn-primary">${icon("key")}Set password</button>
+        <button type="button" class="btn" id="pr-email">${icon("mail")}Email a reset link</button>
+        <button type="button" class="btn" data-pr-cancel>Cancel</button>
+      </div>
+    </form>`);
+  $("[data-pr-cancel]").addEventListener("click", () => $("#info-dialog").close());
+  $("#pr-email").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try { await api("auth/forgot", { method: "POST", body: { email: u.email } }); $("#info-dialog").close(); toast(`Reset link sent to ${u.email}`); }
+    catch (ex) { $("#pr-error").textContent = ex.message; } finally { btn.disabled = false; }
+  });
+  $("#pw-reset-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api(`users/${u.id}/password`, { method: "POST", body: { password: $("#pr-pw").value } });
+      $("#info-dialog").close();
+      showSignInDetails(u.name, r.email, r.password);
+      render();
+    } catch (ex) { $("#pr-error").textContent = ex.message; }
+  });
+}
+
+function showSignInDetails(name, email, password) {
+  const msg = `Hello ${name || ""},
+
+Your RSA Connect login is ready.
+
+Website: ${location.origin}
+Email: ${email}
+Password: ${password}
+
+Please change the password after signing in: My profile → Change password.
+If you forget it, use "Forgot password?" on the sign-in page.
+
+Regards,
+Rajasthan Solar Association`;
+  openInfo("Sign-in details", `
+    <p class="muted" style="margin-top:0">Share these with ${esc(name || "them")}.</p>
+    <dl class="kv"><dt>Email</dt><dd>${esc(email)}</dd><dt>Password</dt><dd><code>${esc(password)}</code></dd></dl>
+    <textarea class="message-box" readonly>${esc(msg)}</textarea>
+    <div class="row-actions">
+      <button class="btn btn-primary" id="copy-msg">${icon("copy")}Copy message</button>
+      <a class="btn" href="mailto:${esc(email)}?subject=${encodeURIComponent("Your RSA Connect login")}&body=${encodeURIComponent(msg)}">${icon("mail")}Email</a>
+    </div>`);
+  $("#copy-msg").addEventListener("click", () => copyText(msg));
+}
+
+/* =========================================================== role management */
+const ACTION_LABELS = { view: "View", create: "Create", edit: "Edit", delete: "Delete", export: "Export", approve: "Approve" };
+
+async function rolesPage(view, selectedId) {
+  const data = await api("roles");
+  const users = await api("users").catch(() => []);
+  const { modules, actions, roles } = data;
+  const ui = (state.ui.roles ||= {});
+  const sel = selectedId === 0 || selectedId ? selectedId : ui.sel ?? 0; // 0 = Super Admin
+  ui.sel = roles.some((r) => r.id === sel) ? sel : 0;
+  const role = roles.find((r) => r.id === ui.sel) || null;
+  let perms = JSON.parse(JSON.stringify(role?.permissions || {}));
+  let dirty = false;
+  const members = role ? users.filter((u) => u.role === "staff" && u.role_ids.includes(role.id)) : users.filter((u) => u.role === "admin");
+
+  view.innerHTML = `
+    ${pageHead({ icon: "shield", title: esc(lbl("roles", "Role Management")), lede: "Define what each role can see and do. A user's access is the combination of all their roles.",
+      actions: `<button class="btn btn-primary" id="new-role">${icon("plus")}Create role</button><a class="btn" href="#/access">${icon("users")}Users & access</a>` })}
+    <div class="roles-layout">
+      <aside class="card roles-list">
+        <div class="roles-list-head">Roles</div>
+        <a href="#/roles/0" class="role-item ${!role ? "on" : ""}"><div><b>Super Admin</b><span>${icon("users")}${data.super_admin_users} user${data.super_admin_users === 1 ? "" : "s"}</span></div>${icon("lock")}</a>
+        ${roles.map((r) => `<a href="#/roles/${r.id}" class="role-item ${role?.id === r.id ? "on" : ""}"><div><b>${esc(r.name)}</b><span>${icon("users")}${r.users} user${r.users === 1 ? "" : "s"}</span></div></a>`).join("")}
+      </aside>
+      <section class="card role-detail">
+        <header class="role-head">
+          <div><h2>${role ? esc(role.name) : "Super Admin"} ${role ? "" : `<span class="pill">${icon("lock")}System role</span>`}</h2>
+            <p class="muted">${role ? esc(role.description || "Custom role") : "Full, irrevocable access to everything"} · ${members.length} user${members.length === 1 ? "" : "s"}</p></div>
+          ${role ? `<div class="head-actions"><button class="btn btn-sm" id="role-rename">${icon("edit")}Rename</button><button class="btn btn-sm danger" id="role-delete">${icon("trash")}Delete</button></div>` : ""}
+        </header>
+        ${role ? "" : `<div class="role-banner">${icon("lock")}Super Admin always has full access to every section, including users and roles. These permissions can't be changed.</div>`}
+        <div class="table-wrap"><table class="perm-table">
+          <thead><tr><th>Section</th>${actions.map((a) => `<th class="c">${ACTION_LABELS[a]}</th>`).join("")}</tr></thead>
+          <tbody>${[...new Set(modules.map((m) => m.group))].map((g) => `<tr class="grp"><td colspan="${actions.length + 1}">${esc(g)}</td></tr>` + modules.filter((m) => m.group === g).map((m) => `<tr>
+            <td><b>${esc(lbl(m.key, m.label))}</b><div class="s">${esc(m.note || m.key)}</div></td>
+            ${actions.map((a) => `<td class="c">${m.actions.includes(a)
+              ? `<input type="checkbox" class="perm" data-m="${m.key}" data-a="${a}" aria-label="${esc(m.label)}: ${ACTION_LABELS[a]}" ${!role || (perms[m.key] || []).includes(a) ? "checked" : ""} ${role ? "" : "disabled"}>`
+              : '<span class="na">–</span>'}</td>`).join("")}
+          </tr>`).join("")).join("")}
+          <tr class="grp"><td colspan="${actions.length + 1}">Always available</td></tr>
+          <tr><td><b>${esc(lbl("profile", "My profile"))}</b><div class="s">Own details, photo and password</div></td>${actions.map((a) => `<td class="c">${a === "view" || a === "edit" ? '<input type="checkbox" checked disabled aria-label="My profile">' : '<span class="na">–</span>'}</td>`).join("")}</tr>
+          ${role ? "" : `<tr><td><b>Users, roles, import, section names</b><div class="s">Super Admin only</div></td>${actions.map((a) => `<td class="c">${a === "approve" ? '<span class="na">–</span>' : '<input type="checkbox" checked disabled aria-label="Administration">'}</td>`).join("")}</tr>`}
+          </tbody></table></div>
+        ${role ? `<footer class="role-foot"><span class="muted small" id="role-state">Tick what this role can do. Create, edit, delete, export and approve include view.</span><span class="spacer"></span>
+          <button class="btn" id="role-discard" disabled>Discard</button><button class="btn btn-primary" id="role-save" disabled>${icon("save")}Save changes</button></footer>` : ""}
+        <div class="role-users"><h3>Users with this role</h3>${members.length ? members.map((u) => `<span class="user-chip">${avatarHtml(u, "xs")}${esc(u.name || u.email)}</span>`).join("")
+          : `<p class="muted small">Nobody yet. Give this role to people on <a href="#/access">Users & access</a>.</p>`}</div>
+      </section>
+    </div>`;
+
+  const setDirty = (v) => {
+    dirty = v;
+    if ($("#role-save")) { $("#role-save").disabled = !v; $("#role-discard").disabled = !v; }
+    if ($("#role-state")) $("#role-state").textContent = v ? "Unsaved changes" : "Tick what this role can do. Create, edit, delete, export and approve include view.";
+  };
+  $$(".perm").forEach((cb) => cb.addEventListener("change", () => {
+    const m = cb.dataset.m, a = cb.dataset.a;
+    const set = new Set(perms[m] || []);
+    if (cb.checked) { set.add(a); set.add("view"); } else { set.delete(a); if (a === "view") set.clear(); }
+    perms[m] = [...set];
+    // Keep the boxes in line with the rule "every other right needs view".
+    $$(`.perm[data-m="${m}"]`).forEach((x) => (x.checked = set.has(x.dataset.a)));
+    setDirty(true);
+  }));
+  $("#role-discard")?.addEventListener("click", () => rolesPage(view, role.id));
+  $("#role-save")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await api(`roles/${role.id}`, { method: "PUT", body: { name: role.name, description: role.description, permissions: perms } });
+      toast("Role saved. Changes apply the next time each user opens a page.");
+      rolesPage(view, role.id);
+    } catch (ex) { toast(ex.message, true); btn.disabled = false; }
+  });
+  const roleForm = (r) => openForm({
+    title: r ? "Rename role" : "Create role",
+    fields: [{ key: "name", label: "Role name", required: true, full: true, placeholder: "e.g. Accountant" },
+      { key: "description", label: "Description", type: "textarea", full: true, placeholder: "What this role is for" }],
+    values: r ? { id: r.id, name: r.name, description: r.description } : {},
+    saveLabel: r ? "Save" : "Create role",
+    onSave: async (d) => {
+      if (r) { await api(`roles/${r.id}`, { method: "PUT", body: { ...d, permissions: perms } }); toast("Saved"); }
+      else { const row = await api("roles", { method: "POST", body: { ...d, permissions: { dashboard: ["view"] } } }); ui.sel = row.id; location.hash = `#/roles/${row.id}`; toast("Role created. Now tick what it can do."); }
+    },
+  });
+  $("#new-role").addEventListener("click", () => {
+    if (dirty && !confirm("Discard your unsaved changes to this role?")) return;
+    roleForm(null);
+  });
+  $("#role-rename")?.addEventListener("click", () => roleForm(role));
+  $("#role-delete")?.addEventListener("click", async () => {
+    if (!confirm(`Delete the role “${role.name}”?${members.length ? ` ${members.length} user${members.length > 1 ? "s" : ""} lose${members.length > 1 ? "" : "s"} what it gives them.` : ""}`)) return;
+    try { await api(`roles/${role.id}`, { method: "DELETE" }); ui.sel = 0; toast("Role deleted"); location.hash = "#/roles/0"; } catch (ex) { toast(ex.message, true); }
+  });
+}
+
+/* =========================================================== my profile */
+async function profilePage(view) {
+  const me = await api("profile");
+  if (!view.isConnected) return;
+  const allowed = me.modules.filter((m) => (me.perms[m.key] || []).length);
+  view.innerHTML = `
+    ${pageHead({ icon: "user", title: esc(lbl("profile", "My profile")), lede: "Your personal details, access and password." })}
+    <div class="profile-layout">
+      <section class="card card-pad">
+        <h3 class="card-title">Personal details</h3>
+        <div class="me-head">
+          <div class="me-avatar">${me.has_photo ? `<img src="/api/profile/photo?v=${Date.now()}" alt="Your photo">` : `<span>${esc(initials(me.name || me.email))}</span>`}
+            <button type="button" class="me-cam" id="me-cam" title="${me.has_photo ? "Change photo" : "Add photo"}" aria-label="Change photo">${icon("camera")}</button></div>
+          <div><b class="me-name">${esc(me.name || "")}</b><div class="muted">${esc(me.email)}</div>
+            <div class="muted small">${me.last_login_at ? `Last sign-in ${esc(fmtDateTime(me.last_login_at))}` : ""}</div>
+            ${me.has_photo ? `<button type="button" class="link-btn small" id="me-unphoto">Remove photo</button>` : ""}</div>
+          <input type="file" id="me-photo" accept="image/jpeg,image/png,image/webp" hidden>
+        </div>
+        <form id="me-form" class="form-grid me-form" novalidate>
+          <div class="field"><label for="me-name">Full name <span class="req">*</span></label><input id="me-name" value="${esc(me.name || "")}" maxlength="80" required></div>
+          <div class="field"><label for="me-phone">Phone</label><input id="me-phone" type="tel" value="${esc(me.phone || "")}"></div>
+          <div class="field"><label for="me-email">Email</label><input id="me-email" value="${esc(me.email)}" disabled><span class="hint">Contact your administrator to change your email.</span></div>
+          <div class="field"><label for="me-code">Employee ID</label><input id="me-code" value="${esc(me.employee_code || "")}" placeholder="—" disabled></div>
+          <p class="form-error full" id="me-error"></p>
+          <div class="full"><button class="btn btn-primary" type="submit">${icon("save")}Save</button></div>
+        </form>
+      </section>
+      <div class="stack">
+        <section class="card card-pad">
+          <h3 class="card-title">${icon("shield")}Access</h3>
+          <p class="muted small" style="margin:2px 0 12px">Managed by your administrator</p>
+          <div class="pill-row">${me.role === "admin" ? '<span class="pill">Super Admin</span>' : me.roles.length ? me.roles.map((r) => `<span class="pill">${esc(r.name)}</span>`).join("") : '<span class="pill gray">No role yet</span>'}</div>
+          <h4 class="mini-head">${icon("grid")}Sections</h4>
+          <div class="pill-row">${me.role === "admin" ? '<span class="pill blue">All sections</span>'
+            : allowed.length ? allowed.map((m) => `<span class="pill blue" title="${esc((me.perms[m.key] || []).map((a) => ACTION_LABELS[a]).join(", "))}">${esc(lbl(m.key, m.label))}</span>`).join("") : '<span class="muted small">Only this profile</span>'}</div>
+        </section>
+        <section class="card card-pad">
+          <h3 class="card-title">${icon("key")}Change password</h3>
+          <form id="me-pw" novalidate class="me-pw">
+            <label for="pw-cur">Current password</label><input id="pw-cur" type="password" autocomplete="current-password">
+            <label for="pw-new">New password</label><input id="pw-new" type="password" autocomplete="new-password" minlength="8">
+            <label for="pw-new2">Confirm</label><input id="pw-new2" type="password" autocomplete="new-password" minlength="8">
+            <p class="form-error" id="pw-error"></p>
+            <button class="btn btn-block" type="submit" id="pw-save">Update password</button>
+            <p class="muted small" style="margin:8px 0 0">At least 8 characters. Forgot it? Sign out and use <b>Forgot password?</b></p>
+          </form>
+        </section>
+      </div>
+    </div>`;
+
+  $("#me-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("#me-error").textContent = "";
+    try {
+      const r = await api("profile", { method: "PUT", body: { name: $("#me-name").value, phone: $("#me-phone").value } });
+      state.user.name = r.name;
+      paintUser();
+      toast("Profile saved");
+      profilePage(view);
+    } catch (ex) { $("#me-error").textContent = ex.message; }
+  });
+  const pwInputs = ["#pw-cur", "#pw-new", "#pw-new2"];
+  const pwReady = () => { $("#pw-save").classList.toggle("btn-primary", pwInputs.every((s) => $(s).value)); };
+  pwInputs.forEach((s) => $(s).addEventListener("input", pwReady));
+  $("#me-pw").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = $("#pw-error");
+    err.textContent = "";
+    const [cur, a, b] = pwInputs.map((s) => $(s).value);
+    if (!cur) return (err.textContent = "Enter your current password.");
+    if (a.length < 8) return (err.textContent = "Use at least 8 characters for the new password.");
+    if (a !== b) return (err.textContent = "The new passwords don't match.");
+    try {
+      await api("auth/password", { method: "POST", body: { current: cur, password: a } });
+      state.user.must_change_password = false;
+      paintUser();
+      toast("Password changed");
+      profilePage(view);
+    } catch (ex) { err.textContent = ex.message; }
+  });
+  $("#me-cam").addEventListener("click", () => $("#me-photo").click());
+  $("#me-photo").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) return toast("Use a JPG, PNG or WEBP photo.", true);
+    if (file.size > 5 * 1024 * 1024) return toast("Photos can be up to 5 MB.", true);
+    try {
+      const res = await fetch(`/api/profile/photo?type=${encodeURIComponent(file.type)}`, { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: file });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || "Upload failed.");
+      state.user.has_photo = true;
+      paintUser();
+      toast("Photo saved");
+      profilePage(view);
+    } catch (ex) { toast(ex.message, true); }
+  });
+  $("#me-unphoto")?.addEventListener("click", async () => {
+    if (!confirm("Remove your photo?")) return;
+    try { await api("profile/photo", { method: "DELETE" }); state.user.has_photo = false; paintUser(); toast("Photo removed"); profilePage(view); } catch (ex) { toast(ex.message, true); }
+  });
+}
+
+const fmtDateTime = (s) => {
+  const d = new Date(String(s).replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? "" : "Z"));
+  return isNaN(d) ? fmtDate(s) : d.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+};
 
 /* =========================================================== import */
 function importPage(view) {
@@ -1718,7 +2124,6 @@ async function previewImport(file) {
         <tbody>${ms.map((m) => `<tr style="cursor:default"><td class="nowrap s">${esc(m.registration_no)}</td><td class="wrap"><span class="t">${esc(m.name)}</span></td><td class="wrap">${esc(m.contact_person || "—")}</td><td>${esc(m.business_area || "—")}</td><td class="num">${inr(m.fee_amount)}</td><td class="nowrap">${fmtDate(m.valid_till)}</td><td>${pill(m.status)}</td></tr>`).join("")}</tbody>
       </table></div>
       <div class="checks" style="padding-top:16px">
-        <label><input type="checkbox" id="opt-logins" checked><span><b>Create member logins</b> for active and pending members who don't have one. You'll get a one-time access code for each to share.</span></label>
         <label><input type="checkbox" id="opt-fees" checked><span><b>Record received fees in Revenue</b> (Membership stream), using the fee amount and the “Fees received” date. Re-importing won't add duplicates.</span></label>
       </div>
       <div class="contact-actions"><button class="btn btn-primary" id="do-import">${icon("upload")}Import ${ms.length} members</button></div>
@@ -1727,7 +2132,7 @@ async function previewImport(file) {
     e.target.disabled = true;
     e.target.textContent = "Importing…";
     try {
-      const res = await api("import/members", { method: "POST", body: { rows: ms, createLogins: $("#opt-logins").checked, recordFees: $("#opt-fees").checked } });
+      const res = await api("import/members", { method: "POST", body: { rows: ms, recordFees: $("#opt-fees").checked } });
       showImportResult(res);
       state.membersLoaded = false;
       refreshCounts();
@@ -1739,39 +2144,19 @@ async function previewImport(file) {
   });
 }
 
-function credentialsCsv(creds) {
-  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const head = ["Registration no", "Company", "Authorised person", "Mobile", "Sign-in email", "One-time access code"];
-  const lines = creds.map((c) => [c.registration_no, c.company, c.contact_person, c.mobile, c.login_email, c.access_code].map(q).join(","));
-  return [head.map(q).join(","), ...lines].join("\r\n");
-}
-
 function showImportResult(res) {
-  const creds = res.credentials || [];
   $("#import-preview").innerHTML = `
     <div class="card">
-      <div class="card-head"><div><h3>Import complete</h3><p class="sub">${res.created} new · ${res.updated} updated · ${res.feesRecorded} fee payments recorded · ${creds.length} logins created</p></div><span class="pill green">Done</span></div>
-      ${creds.length ? `
-        <div style="padding:0 20px 14px"><div class="callout"><b>Download the access codes now.</b> They are shown only this once and aren't stored anywhere you can read them again. If one is lost, issue a new code from the member's page.</div></div>
-        <div class="contact-actions" style="padding-top:0"><button class="btn btn-primary" id="dl-csv">${icon("download")}Download access codes (.csv)</button><a class="btn" href="#/members">Go to members</a></div>
-        <div class="table-wrap" style="max-height:380px;overflow:auto;border-top:1px solid var(--line-soft)"><table>
-          <thead><tr><th>Company</th><th>Signs in with</th><th>Access code</th><th></th></tr></thead>
-          <tbody>${creds.map((c, i) => `<tr style="cursor:default"><td class="wrap"><span class="t">${esc(c.company)}</span><div class="s">${esc(splitList(c.contact_person)[0] || "")}</div></td>
-            <td><div>${esc(c.login_email || "—")}</div><div class="s">${esc(c.registration_no)}</div></td>
-            <td class="nowrap" style="font-family:ui-monospace,monospace;font-weight:600">${esc(c.access_code)}</td>
-            <td class="num"><button class="btn btn-sm" data-share="${i}">Share</button></td></tr>`).join("")}</tbody>
-        </table></div>` : `<div class="contact-actions"><a class="btn btn-primary" href="#/members">Go to members</a></div>`}
+      <div class="card-head"><div><h3>Import complete</h3><p class="sub">${res.created} new · ${res.updated} updated · ${res.feesRecorded} fee payments recorded</p></div><span class="pill green">Done</span></div>
+      <div class="contact-actions"><a class="btn btn-primary" href="#/members">Go to members</a></div>
     </div>`;
-  $("#dl-csv")?.addEventListener("click", () => {
-    const blob = new Blob(["﻿" + credentialsCsv(creds)], { type: "text/csv;charset=utf-8" });
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `rsa-member-access-codes-${todayISO()}.csv` });
-    a.click();
-    URL.revokeObjectURL(a.href);
-  });
-  $$("[data-share]").forEach((b) => b.addEventListener("click", () => showAccessCode(creds[Number(b.dataset.share)])));
 }
 
 /* =========================================================== documents */
+// Who can see a document. Employees can't choose "Admin only".
+const DOC_VIS = ["Admin only", "Employees", "All members"];
+const docVisOptions = () => (isAdmin() ? DOC_VIS : DOC_VIS.slice(1));
+const visPill = (v) => `<span class="pill ${v === "All members" ? "green" : v === "Employees" ? "blue" : "gray"}">${esc(v || "Admin only")}</span>`;
 const DOC_CATEGORIES = ["Circular", "Minutes", "Policy", "Agreement", "Certificate", "Invoice", "Legal", "Event", "Other"];
 const MAX_UPLOAD = 95 * 1024 * 1024;
 const extOf = (name) => (String(name || "").match(/\.([a-z0-9]{1,8})$/i) || [])[1]?.toLowerCase() || "";
@@ -1795,7 +2180,9 @@ function docLinkAttrs(o, mod) {
 }
 
 async function docsPage(view, folderId) {
-  const admin = isAdmin();
+  const admin = isStaff() && can("documents", "create");
+  const canEdit = isStaff() && can("documents", "edit");
+  const canDel = isStaff() && can("documents", "delete");
   const ui = (state.ui.docs ||= { q: "" });
   view.innerHTML = '<div class="muted">Loading…</div>';
   const docs = await api("documents");
@@ -1812,7 +2199,8 @@ async function docsPage(view, folderId) {
   view.innerHTML = `
     ${pageHead({
       icon: "folder", title: esc(lbl("documents", "Documents")),
-      lede: admin ? "Upload files and folders from your computer. Choose whether each is for admins only or shared with all members." : "Documents the RSA secretariat has shared with members.",
+      lede: isAdmin() ? "Upload files and folders from your computer. Choose who can see each one: admins only, employees, or all members."
+        : isStaff() ? "Documents shared with RSA employees and members." : "Documents the RSA secretariat has shared with members.",
       actions: admin ? `<button class="btn" id="new-folder">${icon("folderPlus")}New folder</button>
         <button class="btn" id="up-folder">${icon("folder")}Upload folder</button>
         <button class="btn btn-primary" id="up-files">${icon("upload")}Upload files</button>` : "",
@@ -1820,7 +2208,7 @@ async function docsPage(view, folderId) {
     ${crumbs}
     <div class="toolbar">
       <div class="search-box">${icon("search")}<input class="search-input" id="doc-search" type="search" placeholder="Search all documents…" value="${esc(ui.q)}"></div>
-      ${folder && admin ? `<span class="pill ${folder.visibility === "All members" ? "green" : "gray"}">${folder.visibility === "All members" ? "Shared with all members" : "Admin only"}</span>` : ""}
+      ${folder && isStaff() ? visPill(folder.visibility) : ""}
       <select class="filter" id="doc-sort" aria-label="Sort documents">
         <option value="name" ${!ui.sort || ui.sort === "name" ? "selected" : ""}>Sort: Name</option>
         <option value="release" ${ui.sort === "release" ? "selected" : ""}>Sort: Release date (newest)</option>
@@ -1855,20 +2243,20 @@ async function docsPage(view, folderId) {
       return;
     }
     list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="doc-table">
-      <thead><tr><th>Name</th><th>Type</th><th>Release date</th>${admin ? "<th>Who can see it</th>" : ""}<th>Added</th><th class="num">Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>Type</th><th>Release date</th>${isStaff() ? "<th>Who can see it</th>" : ""}<th>Added</th><th class="num">Actions</th></tr></thead>
       <tbody>${rows.map((d) => `<tr data-id="${d.id}">
         <td class="wrap"><div class="doc-name">${docIcon(d)}<div><span class="t">${esc(d.title)}</span>
           ${q && pathOf(d) ? `<div class="s">in ${esc(pathOf(d))}</div>` : d.category ? `<div class="s">${esc(d.category)}</div>` : ""}</div></div></td>
         <td class="nowrap"><span class="s">${typeLabel(d)}${d.size_bytes ? " · " + fmtSize(d.size_bytes) : ""}</span></td>
-        <td class="nowrap">${d.is_folder ? "" : d.doc_date ? esc(fmtDate(d.doc_date)) : admin ? `<button class="link-btn" data-act="release">${icon("calendar")}Add date</button>` : dash}</td>
-        ${admin ? `<td>${d.visibility === "All members" ? '<span class="pill green">All members</span>' : '<span class="pill gray">Admin only</span>'}</td>` : ""}
-        <td class="nowrap"><div>${fmtDate(d.created_at)}</div>${admin && d.uploaded_by ? `<div class="s">${esc(d.uploaded_by)}</div>` : ""}</td>
+        <td class="nowrap">${d.is_folder ? "" : d.doc_date ? esc(fmtDate(d.doc_date)) : canEdit ? `<button class="link-btn" data-act="release">${icon("calendar")}Add date</button>` : dash}</td>
+        ${isStaff() ? `<td>${visPill(d.visibility)}</td>` : ""}
+        <td class="nowrap"><div>${fmtDate(d.created_at)}</div>${isStaff() && d.uploaded_by ? `<div class="s">${esc(d.uploaded_by)}</div>` : ""}</td>
         <td class="num nowrap"><div class="doc-actions">
           ${d.is_folder ? `<a class="btn btn-sm" href="#/documents/${d.id}">Open</a>`
             : `<button class="btn btn-sm" data-act="view">${icon("eye")}View</button><a class="btn btn-sm icon-only" href="${fileUrl(d, true)}" title="Download" aria-label="Download">${icon("download")}</a>`}
-          ${admin ? `<button class="btn btn-sm icon-only" data-act="rename" title="Rename" aria-label="Rename">${icon("edit")}</button>
-            <button class="btn btn-sm icon-only" data-act="details" title="Details & sharing" aria-label="Details and sharing">${icon("shield")}</button>
-            <button class="btn btn-sm icon-only danger" data-act="delete" title="Delete" aria-label="Delete">${icon("trash")}</button>` : ""}
+          ${canEdit ? `<button class="btn btn-sm icon-only" data-act="rename" title="Rename" aria-label="Rename">${icon("edit")}</button>
+            <button class="btn btn-sm icon-only" data-act="details" title="Details & sharing" aria-label="Details and sharing">${icon("shield")}</button>` : ""}
+          ${canDel ? `<button class="btn btn-sm icon-only danger" data-act="delete" title="Delete" aria-label="Delete">${icon("trash")}</button>` : ""}
         </div></td></tr>`).join("")}</tbody></table></div></div>`;
 
     $$("#doc-list tbody tr").forEach((tr) => {
@@ -1892,7 +2280,7 @@ async function docsPage(view, folderId) {
     title: folder ? `New folder in “${folder.title}”` : "New folder",
     fields: [
       { key: "title", label: "Folder name", required: true, full: true },
-      { key: "visibility", label: "Who can see it", type: "select", options: ["Admin only", "All members"], default: folder?.visibility || "Admin only" },
+      { key: "visibility", label: "Who can see it", type: "select", options: docVisOptions(), default: folder?.visibility && docVisOptions().includes(folder.visibility) ? folder.visibility : docVisOptions()[0] },
       { key: "category", label: "Category", type: "select", options: DOC_CATEGORIES },
     ],
     saveLabel: "Create folder",
@@ -1950,7 +2338,7 @@ function startUpload(items, folder) {
     <p class="muted" style="margin-top:0">${fmtSize(total)} to <b>${esc(folder ? folder.title : "Documents")}</b>${folders.size ? ` · keeps ${new Set([...folders].map((p) => p.split("/")[0])).size} folder${folders.size > 1 ? "s" : ""} and their subfolders` : ""}.</p>
     ${tooBig.length ? `<div class="callout" style="margin-bottom:12px">${tooBig.length} file${tooBig.length > 1 ? "s are" : " is"} over 95 MB and will be skipped: ${esc(tooBig.map((i) => i.file.name).join(", "))}</div>` : ""}
     <div class="form-grid" style="padding:0 0 8px">
-      <div class="field"><label for="up-vis">Who can see these</label><select id="up-vis"><option ${folder?.visibility !== "All members" ? "selected" : ""}>Admin only</option><option ${folder?.visibility === "All members" ? "selected" : ""}>All members</option></select></div>
+      <div class="field"><label for="up-vis">Who can see these</label><select id="up-vis">${docVisOptions().map((v) => `<option ${v === (folder?.visibility || docVisOptions()[0]) ? "selected" : ""}>${v}</option>`).join("")}</select></div>
       <div class="field"><label for="up-cat">Category</label><select id="up-cat"><option value="">—</option>${DOC_CATEGORIES.map((c) => `<option>${c}</option>`).join("")}</select></div>
       <div class="field"><label for="up-date">Release date</label><input type="date" id="up-date"><span class="hint">Date the document was issued or released. Optional.</span></div>
     </div>
@@ -2037,7 +2425,7 @@ function viewDoc(d) {
   $("#viewer-download").href = fileUrl(d, true);
   $("#viewer-open").href = src;
   $("#viewer-open").hidden = !kind;
-  $("#viewer-rename").hidden = !isAdmin();
+  $("#viewer-rename").hidden = !(isStaff() && can("documents", "edit"));
   $("#viewer-rename").onclick = () => { dlg.close(); renameDoc(d); };
   $("#viewer-body").innerHTML = body;
   dlg.showModal();
@@ -2062,13 +2450,13 @@ function renameDoc(d) {
 }
 
 async function editDocDetails(d) {
-  await loadMembers().catch(() => {});
+  if (can("members")) await loadMembers().catch(() => {});
   const folders = (state.docs || []).filter((f) => f.is_folder && f.id !== d.id);
   openForm({
     title: d.is_folder ? "Folder details & sharing" : "File details & sharing",
     fields: [
       { key: "title", label: "Name", required: true, full: true },
-      { key: "visibility", label: "Who can see it", type: "select", options: ["Admin only", "All members"], hint: d.is_folder ? "Applies to everything inside this folder." : "" },
+      { key: "visibility", label: "Who can see it", type: "select", options: docVisOptions(), hint: d.is_folder ? "Applies to everything inside this folder." : "" },
       { key: "category", label: "Category", type: "select", options: DOC_CATEGORIES },
       { key: "parent_id", label: "Folder", type: "docfolder", options: folders },
       { key: "doc_date", label: "Release date", type: "date" },
@@ -2077,7 +2465,7 @@ async function editDocDetails(d) {
     ],
     values: d,
     onSave: async (data) => { await api(`documents/${d.id}`, { method: "PUT", body: data }); toast("Saved"); },
-    onDelete: async () => deleteDoc(d, true),
+    onDelete: can("documents", "delete") ? async () => deleteDoc(d, true) : null,
   });
 }
 
@@ -2151,20 +2539,7 @@ $("#user-btn").addEventListener("click", () => {
 });
 $("#menu-password").addEventListener("click", () => {
   $("#user-dropdown").hidden = true;
-  openForm({
-    title: "Change password",
-    fields: [
-      { key: "current", label: "Current password", type: "password", required: true, full: true },
-      { key: "password", label: "New password", type: "password", required: true, hint: "At least 8 characters." },
-      { key: "confirm", label: "Confirm new password", type: "password", required: true },
-    ],
-    saveLabel: "Change password",
-    onSave: async (d) => {
-      if (d.password !== d.confirm) throw new Error("The new passwords don't match.");
-      await api("auth/password", { method: "POST", body: { current: d.current, password: d.password } });
-      toast("Password changed");
-    },
-  });
+  location.hash = "#/profile";
 });
 $("#collapse-btn").addEventListener("click", () => {
   const shell = $("#app-shell");
@@ -2178,6 +2553,8 @@ $$(".year").forEach((el) => (el.textContent = new Date().getFullYear()));
 hydrateIcons();
 
 (async () => {
+  const resetToken = resetTokenFromUrl();
+  if (resetToken) return showReset(resetToken);
   try {
     const { user } = await api("auth/me");
     await startSession(user);

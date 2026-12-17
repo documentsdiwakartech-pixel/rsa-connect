@@ -2,8 +2,9 @@
 // The signed-in user is passed to the API as context.data.user.
 import { userFromRequest } from "../src/auth.js";
 import { ensureSchema } from "../src/schema-upgrade.js";
+import { permissionsFor } from "../src/access.js";
 
-const PUBLIC_API = new Set(["/api/auth/login", "/api/auth/logout"]);
+const PUBLIC_API = new Set(["/api/auth/login", "/api/auth/logout", "/api/auth/forgot", "/api/auth/reset"]);
 
 export async function onRequest(context) {
   const { request, env, next, data } = context;
@@ -18,7 +19,7 @@ export async function onRequest(context) {
   // DELETE carries no body and, like PUT, always needs a CORS preflight cross-site.
   if (["POST", "PUT", "PATCH"].includes(request.method)) {
     const type = request.headers.get("content-type") || "";
-    const isUpload = (url.pathname === "/api/documents/upload" || url.pathname.startsWith("/api/bre-photo/") || url.pathname.startsWith("/api/expense-files/"))
+    const isUpload = (url.pathname === "/api/documents/upload" || url.pathname.startsWith("/api/bre-photo/") || url.pathname.startsWith("/api/expense-files/") || url.pathname === "/api/profile/photo")
       && type.startsWith("application/octet-stream");
     if (!type.includes("application/json") && !isUpload) {
       return new Response(JSON.stringify({ error: "Expected JSON" }), { status: 415, headers });
@@ -34,6 +35,9 @@ export async function onRequest(context) {
   try {
     await ensureSchema(env.DB);
     user = await userFromRequest(env.DB, request);
+    // Member-company logins are switched off for now.
+    if (user && user.role === "member") user = null;
+    if (user) user.perms = await permissionsFor(env.DB, user);
   } catch (err) {
     const msg = String(err?.message || err);
     const hint = /no such table/i.test(msg) ? "Database tables are missing. Run schema.sql (see README)." : msg;

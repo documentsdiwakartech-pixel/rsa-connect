@@ -82,6 +82,7 @@ export async function userFromRequest(db, request) {
   const row = await db
     .prepare(
       `SELECT u.id, u.name, u.email, u.role, u.member_id, u.active, (u.password_hash IS NULL) AS must_set_password,
+              u.must_change_password, u.photo_key,
               s.token_hash, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
     )

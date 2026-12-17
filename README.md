@@ -1,33 +1,19 @@
 # RSA Connect — Rajasthan Solar Association CRM
 
-A members-only web platform for the Rajasthan Solar Association. It runs on **Cloudflare Workers** (hosting + API) and **Cloudflare D1** (database). There is no build step and no servers to manage.
+A web platform for the Rajasthan Solar Association. It runs on **Cloudflare Workers** (hosting + API), **Cloudflare D1** (database) and **Cloudflare R2** (files). There is no build step and no servers to manage.
 
-| | Admin (RSA secretariat) | Member login |
+Who can sign in:
+
+| | Super Admin | Employee (RSA staff) |
 |---|---|---|
-| Dashboard | Member counts, finances, renewals due | Active members, own membership validity, shared documents |
-| Members | All members, full details, edit, import | Directory of **active** members with authorised person and contact |
-| Member page | Contact, membership & fees, payments, login access | Contact info; full details only for own company |
-| Revenue, Approval/Expenses, Employees (RSA staff), Department Review, BRE 26 | ✓ | — |
-| Documents | All; choose "Admin only" or "All members" per document | Shared documents only |
-| Logins & access, Import members | ✓ | — |
+| Sections | Everything | What their **roles** allow (see Role management) |
+| Users & access, Role management, Import members, Edit section names | ✓ | — |
+| Documents | All, including **Admin only** | Documents shared with **Employees** or **All members** |
+| My profile (name, phone, photo, password) | ✓ | ✓ |
 
-These rules are enforced by the API (`functions/api/[[path]].js`), not just hidden in the screens.
+Member-company logins are **switched off for now**: members can't sign in, and the import no longer creates member logins.
 
-```
-public/                 the app (index.html, styles.css, app.js)
-public/assets/          rsa-logo.svg, rsa-mark.svg  ← replace with the real RSA logo
-public/xlsx-reader.js   reads the members .xlsx in the browser
-public/member-import.js maps the sheet's columns to member fields
-src/worker.js           Worker entry: static files + /api routing
-functions/              API + sign-in check
-src/auth.js             password hashing, access codes, sessions
-schema.sql              database tables (no data)
-schema-console.sql      the same, as one line for the D1 dashboard console
-src/documents.js        document folders, uploads to R2, viewing
-src/schema-upgrade.js   upgrades an existing database automatically
-```
-
----
+Every rule is enforced by the API (`functions/api/[[path]].js`, `src/access.js`), not just hidden in the screens.
 
 ## 1. Deploy to Cloudflare (one-time setup)
 
@@ -48,7 +34,7 @@ Uploaded documents are stored in **Cloudflare R2** (free up to 10 GB). One-time 
 2. **Create bucket** → name it exactly `rsa-documents` → **Create bucket**.
 3. Workers & Pages → `rsa-connect` → **Deployments** → retry the latest build (or push any change).
 
-Admins can then upload files or whole folders (button or drag and drop, up to 95 MB per file). They can view, rename, download and delete them, and choose **Admin only** or **All members** per file or folder. Sharing a folder shares everything inside it. PDFs, images, text, audio and video open in the built-in viewer; Word, Excel and other files download.
+Admins can then upload files or whole folders (button or drag and drop, up to 95 MB per file). They can view, rename, download and delete them, and choose **Admin only**, **Employees** or **All members** per file or folder. Sharing a folder shares everything inside it. PDFs, images, text, audio and video open in the built-in viewer; Word, Excel and other files download.
 
 Database changes needed for new features are applied automatically on the first request after a deploy (`src/schema-upgrade.js`).
 
@@ -62,7 +48,7 @@ In the Worker (Workers & Pages → `rsa-connect`), go to **Settings → Variable
 | `ADMIN_PASSWORD` | a strong password |
 | `ADMIN_NAME` | optional, e.g. the secretariat's name |
 
-Click **Deploy** when saving the secrets (or push any change). Sign in with that email and password: the first sign-in creates the admin account. More admins can be added later under **Logins & access**.
+Click **Deploy** when saving the secrets (or push any change). Sign in with that email and password: the first sign-in creates the admin account. More people can be added later under **Users & access**.
 
 ## 3. Load the members
 
@@ -71,13 +57,31 @@ Sign in as admin → **Import members** → choose the RSA members `.xlsx` → *
 - Members are matched by **registration number**, so re-importing an updated sheet updates them and adds no duplicates.
 - `STATUS = INACTIVE` → Inactive. `RECEIVED` / `PENDING` / `IN PROCESS` become the fee status, and the member is Active.
 - Received fees (fee amount + "Fees received" date) can be recorded in Revenue under the Membership stream.
-- A login is created for each active member. **Download the access-codes CSV right away**: the codes are shown only once.
 
-## 4. Give members access
+## 4. Employees, roles and passwords
 
-Each member signs in with their **email** (the first one in the sheet) or **registration number**. The first time, they use their **one-time access code** as the password, then choose their own password.
+**Employee logins.** On the first deploy the 7 employees listed in `src/staff.js` get a login with the role **Employee** and the default password **RSA@123** (the list is added once). Their names are a guess from the email; each person can correct theirs in **My profile**. Until they change the password they see a reminder at the top of every page.
 
-Send codes from the CSV, or open a member → **Member login → Create login / Reset access code**. That screen has ready-made WhatsApp and email messages. If a member forgets their password, issue a new code the same way.
+**Users & access** (Super Admin): add a user (default password RSA@123, or type another), edit name, email, phone, employee ID, roles and Super Admin, reset a password (key button: set a new one, or email a reset link), disable or delete a login.
+
+**Role management** (Super Admin): roles on the left, a tick-box grid on the right: View, Create, Edit, Delete, Export (Download Excel / Print) and Approve (set an expense to Approved or Rejected) for each section. A person's access is the combination of all their roles. **Super Admin** is built in and always has everything. The **Employee** role starts with: Dashboard; Members (view, export); Documents (view); Revenue and Approval/Expenses (view, add, edit, export); BRE 26 (view, add, edit, export). Change it any time; it applies on each user's next page load.
+
+**My profile** (everyone): name, phone, photo, roles and sections (read only), and **Change password**.
+
+### Turn on "Forgot password?" emails (Gmail)
+
+"Forgot password?" on the sign-in page emails a one-time link (valid 60 minutes). It sends from a Gmail account through Gmail's mail server, so it needs that account's **app password**:
+
+1. Sign in to the Gmail account that should send the emails (for example documentsdiwakartech@gmail.com).
+2. Turn on **2-Step Verification**: myaccount.google.com → Security.
+3. Create an **app password**: myaccount.google.com/apppasswords → name it "RSA Connect" → copy the 16-letter password.
+4. In Cloudflare → Workers & Pages → `rsa-connect` → **Settings → Variables and Secrets**, add as **Secret**:
+   - `SMTP_USER` = the Gmail address
+   - `SMTP_PASS` = the app password (no spaces)
+   - optional `APP_URL` = the site address used in the link, e.g. `https://rsa-connect.documentsdiwakartech.workers.dev`
+5. Deploy. Test with **Forgot password?** on the sign-in page.
+
+Until this is set up, the sign-in page says reset emails aren't switched on, and the Super Admin resets passwords from **Users & access**. Other mail servers work too: set `SMTP_HOST` and `SMTP_PORT` (465 or 587).
 
 ---
 

@@ -4,6 +4,9 @@
 import { BRE_SCHEMA } from "./bre.js";
 import { EXPENSE_FILES_SCHEMA } from "./expense-files.js";
 import { REVIEW_SCHEMA, seedDepartments } from "./review.js";
+import { ACCESS_SCHEMA, USER_COLUMNS, seedRoles, seedStaff } from "./access.js";
+import { STAFF } from "./staff.js";
+import { hashPassword } from "./auth.js";
 
 const DOCUMENT_COLUMNS = {
   parent_id: "INTEGER",
@@ -40,9 +43,14 @@ async function upgrade(db) {
   // Expenses: who checked and verified the bill.
   const exp = new Set((await db.prepare("PRAGMA table_info(expenses)").all()).results.map((c) => c.name));
   for (const col of ["checked_by", "verified_by"]) if (!exp.has(col)) steps.push(db.prepare(`ALTER TABLE expenses ADD COLUMN ${col} TEXT`));
-  for (const sql of [...EXPENSE_FILES_SCHEMA, ...REVIEW_SCHEMA]) steps.push(db.prepare(sql));
+  for (const sql of [...EXPENSE_FILES_SCHEMA, ...REVIEW_SCHEMA, ...ACCESS_SCHEMA]) steps.push(db.prepare(sql));
+  // Users: profile details and "still on the default password".
+  const userCols = new Set((await db.prepare("PRAGMA table_info(users)").all()).results.map((c) => c.name));
+  for (const [col, type] of Object.entries(USER_COLUMNS)) if (!userCols.has(col)) steps.push(db.prepare(`ALTER TABLE users ADD COLUMN ${col} ${type}`));
   await db.batch(steps);
   await seedDepartments(db);
+  await seedRoles(db);
+  await seedStaff(db, STAFF, (p) => hashPassword(p));
   // The document date used to be filled in automatically with the upload day. It is now the
   // release date chosen by the admin, so clear the automatic values once.
   const reset = await db.prepare("SELECT value FROM app_settings WHERE key = 'release_date_reset'").first();

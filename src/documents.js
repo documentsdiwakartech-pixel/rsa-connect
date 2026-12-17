@@ -1,15 +1,21 @@
 // Documents: folders and uploaded files. File contents live in Cloudflare R2
 // (binding FILES); names, folders and visibility live in D1 (table documents).
 //
-//   GET    /api/documents                 list (members: only what is shared with them)
-//   POST   /api/documents                 create a folder            (admin)  JSON
-//   POST   /api/documents/upload          upload one file            (admin)  raw bytes
+//   GET    /api/documents                 list (only what is shared with this login)
+//   POST   /api/documents                 create a folder            (create right)  JSON
+//   POST   /api/documents/upload          upload one file            (create right)  raw bytes
 //   GET    /api/documents/:id/file        view (?download=1 to download)
-//   PUT    /api/documents/:id             rename / edit / move       (admin)  JSON
-//   DELETE /api/documents/:id             delete file or folder tree (admin)
+//   PUT    /api/documents/:id             rename / edit / move       (edit right)    JSON
+//   DELETE /api/documents/:id             delete file or folder tree (delete right)
+//
+// Who can see a document (visibility): "Admin only" (Super Admin), "Employees" (RSA staff
+// and the Super Admin) or "All members" (everyone who signs in).
 
 export const MAX_BYTES = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
 const SHARED = "All members";
+const STAFF = "Employees";
+const VISIBILITY = ["Admin only", STAFF, SHARED];
+const SEES = { admin: null, staff: new Set([STAFF, SHARED]), member: new Set([SHARED]) };
 
 // Only these types are shown inside the browser; everything else downloads.
 export const TYPES = {
@@ -32,30 +38,43 @@ export const cleanName = (s) => String(s || "").replace(/[\u0000-\u001f\\/]+/g, 
 
 const FIELDS = "id, title, category, visibility, member_id, doc_date, notes, parent_id, is_folder, file_name, mime_type, size_bytes, url, uploaded_by, created_at, updated_at";
 
-export async function documentsRoute({ request, env, user, id, action, json, HttpError }) {
+export async function documentsRoute({ request, env, user, id, action, json, HttpError, level, can }) {
   const db = env.DB;
   const method = request.method;
-  const admin = user.role === "admin";
-  const requireAdmin = () => { if (!admin) throw new HttpError(403, "Only RSA admins can change documents."); };
+  const admin = level === "admin";
+  const allow = (act) => {
+    if (level === "member" || !can(act)) throw new HttpError(403, "You don't have permission to change documents. Ask the Super Admin.");
+  };
+  // Staff can't hide a document from themselves: "Admin only" becomes "Employees".
+  const visibilityFor = (v, fallback) => {
+    const want = VISIBILITY.includes(v) ? v : fallback || (admin ? "Admin only" : STAFF);
+    return !admin && want === "Admin only" ? STAFF : want;
+  };
+  const visibleIds = async () => new Set((await listVisible(db, level)).map((d) => d.id));
+  const parentFor = async (pid) => {
+    const parent = await parentFolder(db, pid, HttpError);
+    if (parent && !admin && !(await visibleIds()).has(parent.id)) throw new HttpError(400, "That folder doesn't exist any more.");
+    return parent;
+  };
 
   if (id === "upload") {
     if (method !== "POST") throw new HttpError(405, "Method not allowed");
-    requireAdmin();
-    return json(await upload(request, env, user, HttpError), 201);
+    allow("create");
+    return json(await upload(request, env, user, HttpError, parentFor, visibilityFor), 201);
   }
 
   if (!id) {
-    if (method === "GET") return json(await listVisible(db, admin));
+    if (method === "GET") return json(await listVisible(db, level));
     if (method === "POST") {
-      requireAdmin();
+      allow("create");
       const b = await request.json().catch(() => ({}));
       const title = cleanName(b.title);
       if (!title) throw new HttpError(400, "Enter a folder name.");
-      const parent = await parentFolder(db, b.parent_id, HttpError);
+      const parent = await parentFor(b.parent_id);
       const row = await db
         .prepare(`INSERT INTO documents (title, is_folder, parent_id, visibility, category, uploaded_by)
                   VALUES (?, 1, ?, ?, ?, ?) RETURNING ${FIELDS}`)
-        .bind(title, parent?.id ?? null, b.visibility || parent?.visibility || "Admin only", b.category || null, user.name || user.email)
+        .bind(title, parent?.id ?? null, visibilityFor(b.visibility, parent?.visibility), b.category || null, user.name || user.email)
         .first();
       return json(row, 201);
     }
@@ -65,18 +84,19 @@ export async function documentsRoute({ request, env, user, id, action, json, Htt
   const docId = Number(id);
   if (!Number.isInteger(docId)) throw new HttpError(400, "Invalid id");
 
-  if (action === "file" && method === "GET") return serveFile(db, env, docId, admin, new URL(request.url), HttpError);
+  if (action === "file" && method === "GET") return serveFile(db, env, docId, level, new URL(request.url), HttpError);
   if (action) throw new HttpError(404, "Not found");
+  if (method !== "GET" && !admin && !(await visibleIds()).has(docId)) throw new HttpError(404, "Document not found.");
 
   if (method === "GET") {
-    const visible = await listVisible(db, admin);
+    const visible = await listVisible(db, level);
     const row = visible.find((d) => d.id === docId);
     if (!row) throw new HttpError(404, "Document not found.");
     return json(row);
   }
 
   if (method === "PUT" || method === "PATCH") {
-    requireAdmin();
+    allow("edit");
     const current = await db.prepare("SELECT * FROM documents WHERE id = ?").bind(docId).first();
     if (!current) throw new HttpError(404, "Document not found.");
     const b = await request.json().catch(() => ({}));
@@ -87,9 +107,9 @@ export async function documentsRoute({ request, env, user, id, action, json, Htt
     }
     for (const k of ["category", "doc_date", "notes"]) if (k in b) data[k] = b[k] === "" ? null : b[k];
     if ("member_id" in b) data.member_id = b.member_id ? Number(b.member_id) : null;
-    if ("visibility" in b) data.visibility = b.visibility === SHARED ? SHARED : "Admin only";
+    if ("visibility" in b) data.visibility = visibilityFor(b.visibility, current.visibility);
     if ("parent_id" in b) {
-      const parent = await parentFolder(db, b.parent_id, HttpError);
+      const parent = await parentFor(b.parent_id);
       if (parent && (await descendantIds(db, docId)).includes(parent.id)) throw new HttpError(400, "A folder can't be moved into itself.");
       data.parent_id = parent?.id ?? null;
     }
@@ -111,9 +131,13 @@ export async function documentsRoute({ request, env, user, id, action, json, Htt
   }
 
   if (method === "DELETE") {
-    requireAdmin();
+    allow("delete");
     const ids = await descendantIds(db, docId);
     if (!ids.length) throw new HttpError(404, "Document not found.");
+    if (!admin) {
+      const seen = await visibleIds();
+      if (ids.some((x) => !seen.has(x))) throw new HttpError(403, "This folder has documents only the Super Admin can see, so only the Super Admin can delete it.");
+    }
     const keys = [];
     for (let i = 0; i < ids.length; i += 90) {
       const part = ids.slice(i, i + 90);
@@ -133,7 +157,7 @@ export async function documentsRoute({ request, env, user, id, action, json, Htt
   throw new HttpError(405, "Method not allowed");
 }
 
-async function upload(request, env, user, HttpError) {
+async function upload(request, env, user, HttpError, parentFor, visibilityFor) {
   if (!env.FILES) throw new HttpError(500, "File storage (R2 bucket) isn't connected yet. See the README: “Set up file storage”.");
   const url = new URL(request.url);
   const fileName = cleanName(url.searchParams.get("name")) || "file";
@@ -145,10 +169,10 @@ async function upload(request, env, user, HttpError) {
   if (size > MAX_BYTES) throw new HttpError(413, "Files can be up to 95 MB each.");
 
   const db = env.DB;
-  const parent = await parentFolder(db, url.searchParams.get("parent_id"), HttpError);
+  const parent = await parentFor(url.searchParams.get("parent_id"));
   const ext = extOf(fileName);
   const mime = TYPES[ext] || "application/octet-stream";
-  const visibility = url.searchParams.get("visibility") === SHARED ? SHARED : parent?.visibility || "Admin only";
+  const visibility = visibilityFor(url.searchParams.get("visibility"), parent?.visibility);
   const key = `documents/${crypto.randomUUID()}${ext ? "." + ext : ""}`;
 
   await env.FILES.put(key, request.body, { httpMetadata: { contentType: mime } });
@@ -164,8 +188,8 @@ async function upload(request, env, user, HttpError) {
   }
 }
 
-async function serveFile(db, env, id, admin, url, HttpError) {
-  const visible = await listVisible(db, admin);
+async function serveFile(db, env, id, level, url, HttpError) {
+  const visible = await listVisible(db, level);
   const doc = visible.find((d) => d.id === id && !d.is_folder);
   if (!doc) throw new HttpError(404, "File not found.");
   const row = await db.prepare("SELECT r2_key FROM documents WHERE id = ?").bind(id).first();
@@ -212,15 +236,17 @@ async function descendantIds(db, rootId) {
   return results.map((r) => r.id);
 }
 
-// Members see an item only if it, and every folder above it, is shared with all members.
-export async function listVisible(db, admin) {
+// level: "admin" sees everything; "staff" and "member" see an item only if it, and every
+// folder above it, is shared with them.
+export async function listVisible(db, level) {
   const { results } = await db.prepare(`SELECT ${FIELDS} FROM documents ORDER BY is_folder DESC, title COLLATE NOCASE`).all();
-  if (admin) return results;
+  const sees = level in SEES ? SEES[level] : SEES.member;
+  if (!sees) return results;
   const byId = new Map(results.map((d) => [d.id, d]));
   const ok = new Map();
   const visible = (d, depth = 0) => {
     if (ok.has(d.id)) return ok.get(d.id);
-    let v = d.visibility === SHARED;
+    let v = sees.has(d.visibility);
     if (v && d.parent_id) {
       const p = byId.get(d.parent_id);
       v = !!p && depth < 50 && visible(p, depth + 1);
