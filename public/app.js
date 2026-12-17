@@ -147,23 +147,6 @@ const MEMBER_FIELDS = [
 ];
 
 const MODULES = {
-  pipeline: {
-    label: "Pipeline", singular: "project", icon: "trend", titleKey: "title",
-    lede: "Upcoming capacity: projects members are planning or building.",
-    memberLede: "Upcoming projects of your company. They count towards RSA's pipeline capacity.",
-    fields: [
-      { key: "title", label: "Project name", required: true, full: true },
-      { key: "member_id", label: "Member company", type: "member", admin: true },
-      { key: "stage", label: "Stage", type: "select", options: ["Planned", "Under development", "Under construction", "Commissioned", "Dropped"], default: "Planned" },
-      { key: "capacity_mw", label: "Capacity (MW)", type: "number", step: "0.01" },
-      { key: "location", label: "Location / district" },
-      { key: "expected_cod", label: "Expected COD", type: "date" },
-      { key: "value_inr", label: "Project value (₹)", type: "number", step: "1" },
-      { key: "notes", label: "Notes", type: "textarea", full: true },
-    ],
-    columns: ["title", "member_id", "location", "stage", "expected_cod", "capacity_mw"],
-    sum: { key: "capacity_mw", label: "Capacity", fmt: "mw" },
-  },
   revenue: {
     label: "Revenue", singular: "revenue entry", icon: "rupee", titleKey: "payer",
     lede: "Fees and other money received by RSA. Visible to admins only.",
@@ -181,7 +164,7 @@ const MODULES = {
     sum: { key: "amount", label: "Total", fmt: "inr" },
   },
   expenses: {
-    label: "Expenses", singular: "expense", icon: "receipt", titleKey: "description",
+    label: "Approval/Expenses", singular: "expense", icon: "receipt", titleKey: "description",
     lede: "RSA spending, with an approval status.",
     fields: [
       { key: "description", label: "Description", required: true, full: true },
@@ -400,8 +383,8 @@ async function loadLabels() {
 
 // Default section names, in menu order. "my" is the member-only "My membership" page.
 const SECTION_NAMES = [
-  ["dashboard", "Dashboard"], ["members", "Members"], ["pipeline", "Pipeline"], ["revenue", "Revenue"],
-  ["expenses", "Expenses"], ["documents", "Documents"], ["employees", "Employees"], ["bre26", "BRE 26"],
+  ["dashboard", "Dashboard"], ["members", "Members"], ["revenue", "Revenue"],
+  ["expenses", "Approval/Expenses"], ["documents", "Documents"], ["employees", "Employees"], ["bre26", "BRE 26"],
   ["admin_group", "Administration (heading)"], ["access", "Logins & access"], ["import", "Import members"],
   ["my", "My membership (members only)"],
 ];
@@ -433,9 +416,8 @@ function navItems() {
     return [
       ["dashboard", lbl("dashboard", "Dashboard"), "grid"],
       ["members", lbl("members", "Members"), "users", c.members],
-      ["pipeline", lbl("pipeline", "Pipeline"), "trend", c.pipeline],
       ["revenue", lbl("revenue", "Revenue"), "rupee", c.revenue],
-      ["expenses", lbl("expenses", "Expenses"), "receipt", c.expenses],
+      ["expenses", lbl("expenses", "Approval/Expenses"), "receipt", c.expenses],
       ["documents", lbl("documents", "Documents"), "folder", c.documents],
       ["employees", lbl("employees", "Employees"), "idcard", c.employees],
       ["bre26", lbl("bre26", "BRE 26"), "ticket", c.bre26],
@@ -448,7 +430,6 @@ function navItems() {
     ["dashboard", lbl("dashboard", "Dashboard"), "grid"],
     ...(state.user?.member_id ? [["my", lbl("my", "My membership"), "building"]] : []),
     ["members", lbl("members", "Member directory"), "users", c.members],
-    ...(state.user?.member_id ? [["pipeline", lbl("pipeline", "My projects"), "trend", c.pipeline]] : []),
     ["documents", lbl("documents", "Documents"), "folder", c.documents],
   ];
 }
@@ -488,7 +469,7 @@ async function render() {
     if (page === "import" && isAdmin()) return importPage(view);
     if (page === "documents") return await docsPage(view, id);
     if (page === "bre26" && isAdmin()) return await brePage(view, sub);
-    if (MODULES[page] && (isAdmin() || page === "pipeline")) return await modulePage(view, page);
+    if (MODULES[page] && isAdmin()) return await modulePage(view, page);
     view.innerHTML = `<div class="empty">This page doesn't exist or isn't available to your account. <a href="#/">Go to the dashboard</a>.</div>`;
   } catch (e) {
     if (seq !== renderSeq) return; // a newer page replaced this one while it was loading
@@ -517,7 +498,7 @@ async function adminDashboard(view) {
   view.innerHTML = `
     ${pageHead({
       icon: "grid", title: "Association overview",
-      lede: `${greeting()}, ${esc(firstName())}. A snapshot of members, capacity, fees and the pipeline.`,
+      lede: `${greeting()}, ${esc(firstName())}. A snapshot of members, fees and finances.`,
       actions: `<a class="btn" href="#/import">${icon("upload")}Import members</a><button class="btn btn-primary" id="add-member">${icon("plus")}Add member</button>`,
     })}
     <div class="card strip">${icon("sheet")}<span><b>Membership register</b> <span class="muted">· ${num(s.members.total, 0)} registered · ${num(s.members.active, 0)} active · ${num(s.members.pending, 0)} pending · ${num(s.members.inactive, 0)} inactive</span></span>
@@ -527,8 +508,8 @@ async function adminDashboard(view) {
         <div class="stats">
           ${stat("users", "Registered members", num(s.members.total, 0), `${num(s.members.inactive, 0)} inactive`)}
           ${stat("check", "Active members", num(s.members.active, 0), s.members.pending ? `${num(s.members.pending, 0)} pending renewal` : "")}
-          ${stat("zap", "Active capacity", `${num(s.members.activeMw)}<small>MW</small>`, "Across active members")}
-          ${stat("trend", "Upcoming in pipeline", `${num(s.pipeline.mw)}<small>MW</small>`, `${num(s.pipeline.open, 0)} open projects`)}
+          ${stat("clock", "Pending renewal", num(s.members.pending, 0), "Fee or renewal awaited")}
+          ${stat("users", "Inactive members", num(s.members.inactive, 0), "Not currently active")}
         </div>
         <div>
           <div class="section-title">Finances <a class="small" href="#/revenue">Revenue →</a></div>
@@ -582,8 +563,8 @@ async function memberDashboard(view) {
       <div class="stack">
         <div class="stats three">
           ${stat("users", "Active RSA members", num(s.members.active, 0))}
-          ${stat("zap", "Active capacity", `${num(s.members.activeMw)}<small>MW</small>`, "Across active members")}
-          ${stat("trend", "Upcoming in pipeline", `${num(s.pipeline.mw)}<small>MW</small>`, `${num(s.pipeline.open, 0)} projects`)}
+          ${stat("calendar", "Membership valid till", m?.valid_till ? fmtDate(m.valid_till) : "—", m?.fee_status ? `Fee: ${esc(m.fee_status)}` : "")}
+          ${stat("folder", "Shared documents", num(state.counts.documents, 0), "From the RSA secretariat")}
         </div>
         <div class="card">
           <div class="card-head"><div><h3>Recently joined members</h3><p class="sub">Say hello to the newest members</p></div><a class="btn btn-sm" href="#/members">Member directory</a></div>
@@ -667,8 +648,7 @@ function drawMembers() {
       return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
     });
   }
-  const mw = rows.reduce((s, m) => s + (m.status === "Active" ? Number(m.capacity_mw) || 0 : 0), 0);
-  $("#m-summary").innerHTML = `<b>${rows.length}</b> shown${mw ? ` · <b>${num(mw)}</b> MW active` : ""}`;
+  $("#m-summary").innerHTML = `<b>${rows.length}</b> shown`;
 
   const list = $("#m-list");
   if (!state.members.length) {
@@ -739,8 +719,6 @@ async function memberProfile(view, id) {
   const firstPhone = splitList(m.mobile)[0];
   const firstEmail = splitList(m.email).find((e) => e.includes("@"));
   const wa = waNumber(firstPhone);
-  const projects = data.pipeline || [];
-  const openMw = projects.filter((p) => !["Commissioned", "Dropped"].includes(p.stage)).reduce((s, p) => s + (Number(p.capacity_mw) || 0), 0);
 
   view.innerHTML = `
     <a class="back" href="#/${data.own && !admin ? "" : "members"}">${icon("back")}${data.own && !admin ? "Dashboard" : admin ? "Members" : "Member directory"}</a>
@@ -764,13 +742,6 @@ async function memberProfile(view, id) {
           ${people.length ? `<div class="contact-person"><span class="avatar">${esc(initials(people[0]))}</span><div><b>${esc(people.join(", "))}</b><span class="muted">${esc(m.designation || "Authorised representative")}</span></div></div>` : ""}
           <div class="contact-lines">${contactLines(m)}</div>
         </div>
-        ${(admin || data.own) ? `<div class="card">
-          <div class="card-head"><div><h3>Upcoming projects</h3><p class="sub">${projects.length ? `${num(openMw)} MW in the pipeline` : "Planned capacity counts towards RSA's pipeline"}</p></div>
-            <button class="btn btn-sm" id="add-project">${icon("plus")}Add project</button></div>
-          <div class="list">${projects.map((p) => `<a class="list-row" href="#" data-project="${p.id}">
-            <div><div class="t">${esc(p.title)}</div><div class="s">${esc([p.location, p.expected_cod ? "COD " + fmtDate(p.expected_cod) : ""].filter(Boolean).join(" · "))}</div></div>
-            <div class="r">${num(p.capacity_mw)} MW <div>${pill(p.stage)}</div></div></a>`).join("") || '<div class="list-empty">No projects added yet.</div>'}</div>
-        </div>` : ""}
         ${admin ? `<div class="card">
           <div class="card-head"><div><h3>Payments received</h3><p class="sub">${data.payments.length ? inr(data.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0)) + " in total" : "Fees and other payments from this member"}</p></div>
             <button class="btn btn-sm" id="add-payment">${icon("plus")}Record payment</button></div>
@@ -805,8 +776,6 @@ async function memberProfile(view, id) {
     </div>`;
 
   $("#edit-member")?.addEventListener("click", () => editMember(m, data.own && !admin));
-  $("#add-project")?.addEventListener("click", () => openModuleForm("pipeline", null, { member_id: m.id }));
-  $$("[data-project]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openModuleForm("pipeline", projects.find((p) => p.id === Number(a.dataset.project))); }));
   $("#add-payment")?.addEventListener("click", () => openModuleForm("revenue", null, { member_id: m.id, payer: m.name, stream: "Membership", amount: m.fee_amount || "" }));
   $$("[data-payment]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openModuleForm("revenue", data.payments.find((p) => p.id === Number(a.dataset.payment))); }));
   $("#issue-access")?.addEventListener("click", async () => {
@@ -888,11 +857,11 @@ async function modulePage(view, key) {
   const mod = MODULES[key];
   const admin = isAdmin();
   const ui = (state.ui[key] ||= { q: "", sort: null });
-  const canAdd = admin || key === "pipeline";
+  const canAdd = admin;
   view.innerHTML = `
     ${pageHead({
-      icon: mod.icon, title: esc(admin || key !== "pipeline" ? lbl(key, mod.label) : lbl("pipeline", "My projects")),
-      lede: (!admin && mod.memberLede) || mod.lede,
+      icon: mod.icon, title: esc(lbl(key, mod.label)),
+      lede: mod.lede,
       actions: canAdd ? `<button class="btn btn-primary" id="add-btn">${icon("plus")}Add ${mod.singular}</button>` : "",
     })}
     <div class="toolbar">
@@ -946,7 +915,7 @@ function drawModule(key) {
     summary += ` · ${mod.sum.label} <b>${mod.sum.fmt === "inr" ? inr(total) : num(total) + " MW"}</b>`;
   }
   if (summaryEl) summaryEl.innerHTML = summary;
-  const canAdd = isAdmin() || key === "pipeline";
+  const canAdd = isAdmin();
   if (!all.length) {
     list.innerHTML = `<div class="empty"><b>No ${mod.label.toLowerCase()} yet.</b>${canAdd ? `<div class="row-actions" style="justify-content:center"><button class="btn btn-primary" id="empty-add">${icon("plus")}Add ${mod.singular}</button></div>` : ""}</div>`;
     $("#empty-add")?.addEventListener("click", () => openModuleForm(key));
@@ -1796,7 +1765,7 @@ gs.addEventListener("input", () => {
     try {
       const r = await api("search?q=" + encodeURIComponent(q));
       const box = $("#search-results");
-      const LABELS = { employees: lbl("employees", "Employees"), bre26: lbl("bre26", "BRE 26"), documents: lbl("documents", "Documents"), pipeline: lbl("pipeline", "Pipeline") };
+      const LABELS = { employees: lbl("employees", "Employees"), bre26: lbl("bre26", "BRE 26"), documents: lbl("documents", "Documents") };
       let html = "";
       if (r.members.length) {
         html += `<div class="grp">Members</div>` + r.members.map((m) => `<a href="#/members/${m.id}"><span><b>${esc(m.name)}</b><div class="sub">${esc([splitList(m.contact_person)[0], m.business_area].filter(Boolean).join(" · "))}</div></span><span class="sub">${esc(m.registration_no || splitList(m.mobile)[0] || "")}</span></a>`).join("");

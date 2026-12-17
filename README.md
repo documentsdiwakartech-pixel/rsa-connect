@@ -4,11 +4,10 @@ A members-only web platform for the Rajasthan Solar Association. It runs on **Cl
 
 | | Admin (RSA secretariat) | Member login |
 |---|---|---|
-| Dashboard | Members, active MW, pipeline MW, finances, renewals due | Association totals, own membership card |
+| Dashboard | Member counts, finances, renewals due | Active members, own membership validity, shared documents |
 | Members | All members, full details, edit, import | Directory of **active** members with authorised person and contact |
-| Member page | Contact, membership & fees, payments, projects, login access | Contact info; full details only for own company |
-| Pipeline | All upcoming projects | Own company's projects (counted in RSA's pipeline MW) |
-| Revenue, Expenses, Employees (RSA staff), BRE 26 | ✓ | — |
+| Member page | Contact, membership & fees, payments, login access | Contact info; full details only for own company |
+| Revenue, Approval/Expenses, Employees (RSA staff), BRE 26 | ✓ | — |
 | Documents | All; choose "Admin only" or "All members" per document | Shared documents only |
 | Logins & access, Import members | ✓ | — |
 

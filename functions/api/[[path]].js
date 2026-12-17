@@ -9,7 +9,6 @@ import { documentsRoute, listVisible } from "../../src/documents.js";
 import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
 
 const REVENUE_STREAMS = ["Membership", "Events", "Legal Cases", "Other Initiative"];
-const CLOSED_PIPELINE = ["Commissioned", "Dropped"];
 
 // Columns a member login may see about other member companies.
 const MEMBER_PUBLIC_FIELDS = [
@@ -20,7 +19,7 @@ const MEMBER_PUBLIC_FIELDS = [
 const MEMBER_SELF_EDIT = ["contact_person", "designation", "mobile", "email", "address", "city", "website", "capacity_mw", "gst_number"];
 
 const ADMIN_ONLY = new Set(["revenue", "expenses", "employees", "bre26", ...BRE_TABLES]);
-const TABLES = new Set(["members", "pipeline", "revenue", "expenses", "employees", "bre26", ...BRE_TABLES]);
+const TABLES = new Set(["members", "revenue", "expenses", "employees", "bre26", ...BRE_TABLES]);
 
 // List order for tables where newest-first isn't the natural order.
 const ORDER = {
@@ -187,23 +186,18 @@ const iterations = (env) => Math.min(Math.max(Number(env.PBKDF2_ITERATIONS) || 1
 
 async function stats(db, user) {
   const one = (sql, ...a) => db.prepare(sql).bind(...a).first();
-  const closed = CLOSED_PIPELINE.map(() => "?").join(",");
-  const [members, pipe, recent] = await Promise.all([
+  const [members, recent] = await Promise.all([
     one(`SELECT COUNT(*) AS total,
-                SUM(status = 'Active') AS active, SUM(status = 'Pending') AS pending, SUM(status = 'Inactive') AS inactive,
-                COALESCE(SUM(CASE WHEN status = 'Active' THEN capacity_mw END), 0) AS active_mw
+                SUM(status = 'Active') AS active, SUM(status = 'Pending') AS pending, SUM(status = 'Inactive') AS inactive
          FROM members`),
-    one(`SELECT COUNT(*) AS n, COALESCE(SUM(capacity_mw), 0) AS mw, COALESCE(SUM(value_inr), 0) AS value
-         FROM pipeline WHERE stage IS NULL OR stage NOT IN (${closed})`, ...CLOSED_PIPELINE),
     db.prepare(`SELECT id, name, business_area, city, capacity_mw, status, tenure_start FROM members
                 WHERE status != 'Inactive' ORDER BY COALESCE(tenure_start, created_at) DESC, id DESC LIMIT 6`).all(),
   ]);
   const base = {
     members: {
       total: members.total || 0, active: members.active || 0, pending: members.pending || 0,
-      inactive: members.inactive || 0, activeMw: members.active_mw || 0,
+      inactive: members.inactive || 0,
     },
-    pipeline: { open: pipe.n || 0, mw: pipe.mw || 0 },
     recentMembers: recent.results.map((r) => (isAdmin(user) ? r : only(r, MEMBER_PUBLIC_FIELDS))),
   };
 
@@ -242,7 +236,6 @@ async function stats(db, user) {
 
   return {
     ...base,
-    pipeline: { ...base.pipeline, value: pipe.value || 0 },
     finance: {
       revenue: revenue.total || 0,
       approvedExpenses: expenses.approved || 0,
@@ -266,19 +259,16 @@ function memberSelfView(m) {
 
 async function counts(db, user) {
   if (isAdmin(user)) {
-    const names = ["members", "pipeline", "revenue", "expenses", "documents", "employees", "bre26", "users"];
+    const names = ["members", "revenue", "expenses", "documents", "employees", "bre26", "users"];
     const rows = await db.batch(names.map((t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`)));
     const out = Object.fromEntries(names.map((t, i) => [t, rows[i].results[0].n]));
     // Nav badge for BRE 26: stalls booked.
     out.bre26 = (await db.prepare("SELECT COUNT(*) AS n FROM bre_stalls WHERE status = 'Booked'").first().catch(() => null))?.n ?? 0;
     return out;
   }
-  const [m, p] = await db.batch([
-    db.prepare("SELECT COUNT(*) AS n FROM members WHERE status = 'Active'"),
-    db.prepare("SELECT COUNT(*) AS n FROM pipeline WHERE member_id = ?").bind(user.member_id || -1),
-  ]);
+  const m = await db.prepare("SELECT COUNT(*) AS n FROM members WHERE status = 'Active'").first();
   const docs = (await listVisible(db, false)).filter((d) => !d.is_folder).length;
-  return { members: m.results[0].n, documents: docs, pipeline: p.results[0].n };
+  return { members: m.n, documents: docs };
 }
 
 async function search(db, user, q) {
@@ -299,13 +289,12 @@ async function search(db, user, q) {
       db.prepare("SELECT id, name AS title, role AS sub FROM employees WHERE name LIKE ?1 OR role LIKE ?1 OR phone LIKE ?1 LIMIT 4").bind(like),
       db.prepare("SELECT id, name AS title, participation AS sub FROM bre26 WHERE name LIKE ?1 OR contact_person LIKE ?1 LIMIT 4").bind(like),
       db.prepare("SELECT id, title, category AS sub, is_folder, parent_id FROM documents WHERE title LIKE ?1 OR category LIKE ?1 LIMIT 4").bind(like),
-      db.prepare("SELECT id, title, stage AS sub FROM pipeline WHERE title LIKE ?1 OR location LIKE ?1 LIMIT 4").bind(like),
       db.prepare("SELECT id, name AS title, COALESCE(designation, panel) AS sub, 'speakers' AS tab FROM bre_speakers WHERE name LIKE ?1 OR organisation LIKE ?1 OR panel LIKE ?1 LIMIT 3").bind(like),
       db.prepare("SELECT id, name AS title, designation AS sub, 'guests' AS tab FROM bre_guests WHERE name LIKE ?1 OR designation LIKE ?1 LIMIT 3").bind(like),
       db.prepare("SELECT id, name AS title, responsibility AS sub, 'team' AS tab FROM bre_team WHERE name LIKE ?1 OR responsibility LIKE ?1 OR phone LIKE ?1 LIMIT 3").bind(like),
       db.prepare("SELECT id, 'Stall ' || stall_no AS title, COALESCE(booked_by, status) AS sub, 'stalls' AS tab FROM bre_stalls WHERE stall_no LIKE ?1 OR booked_by LIKE ?1 LIMIT 3").bind(like),
     ]);
-    ["employees", "bre26", "documents", "pipeline", "bre26", "bre26", "bre26", "bre26"].forEach((t, i) => sets[i].results.forEach((r) => other.push({ ...r, module: t })));
+    ["employees", "bre26", "documents", "bre26", "bre26", "bre26", "bre26"].forEach((t, i) => sets[i].results.forEach((r) => other.push({ ...r, module: t })));
   } else {
     const ql = q.toLowerCase();
     (await listVisible(db, false))
@@ -321,17 +310,14 @@ async function memberProfile(db, user, id) {
   const m = await db.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
   const own = user.member_id === id;
   if (!m || (!isAdmin(user) && !own && m.status !== "Active")) throw new HttpError(404, "Member not found.");
-  const pipeline = (isAdmin(user) || own)
-    ? (await db.prepare("SELECT * FROM pipeline WHERE member_id = ? ORDER BY created_at DESC").bind(id).all()).results
-    : [];
   if (!isAdmin(user)) {
-    return { member: own ? memberSelfView(m) : only(m, MEMBER_PUBLIC_FIELDS), pipeline, own };
+    return { member: own ? memberSelfView(m) : only(m, MEMBER_PUBLIC_FIELDS), own };
   }
   const [payments, login] = await Promise.all([
     db.prepare("SELECT * FROM revenue WHERE member_id = ? ORDER BY received_on DESC, id DESC").bind(id).all(),
     db.prepare("SELECT id, email, active, password_hash IS NOT NULL AS has_password, last_login_at FROM users WHERE member_id = ?").bind(id).first(),
   ]);
-  return { member: m, pipeline, payments: payments.results, login, own };
+  return { member: m, payments: payments.results, login, own };
 }
 
 /* ------------------------------------------------------------ user access */
@@ -512,25 +498,20 @@ async function crud(request, env, user, table, id) {
   const admin = isAdmin(user);
   if (ADMIN_ONLY.has(table)) requireAdmin(user);
 
-  // Members can manage only their own company's pipeline rows.
-  const ownPipeline = table === "pipeline" && !admin;
-  if (ownPipeline && !user.member_id) throw new HttpError(403, "No member company is linked to this login.");
 
   if (!id) {
     if (method === "GET") {
       let sql = `SELECT * FROM ${table}`;
       const args = [];
       if (!admin && table === "members") sql += " WHERE status = 'Active'";
-      if (ownPipeline) { sql += " WHERE member_id = ?"; args.push(user.member_id); }
       sql += table === "members" ? " ORDER BY name COLLATE NOCASE" : ORDER[table] || " ORDER BY created_at DESC, id DESC";
       let { results } = await db.prepare(sql).bind(...args).all();
       if (!admin && table === "members") results = results.map((r) => only(r, MEMBER_PUBLIC_FIELDS));
       return json(results);
     }
     if (method === "POST") {
-      if (!admin && !ownPipeline) throw new HttpError(403, "Only RSA admins can add this.");
+      if (!admin) throw new HttpError(403, "Only RSA admins can add this.");
       const data = pick(await body(request), await columnsOf(db, table));
-      if (ownPipeline) data.member_id = user.member_id;
       if (table === "members" && data.registration_no) data.registration_no = String(data.registration_no).toUpperCase();
       return json(await insertRow(db, table, data), 201);
     }
@@ -544,7 +525,6 @@ async function crud(request, env, user, table, id) {
     if (table === "members") return json(await memberProfile(db, user, rowId));
     let sql = `SELECT * FROM ${table} WHERE id = ?`;
     const args = [rowId];
-    if (ownPipeline) { sql += " AND member_id = ?"; args.push(user.member_id); }
     const row = await db.prepare(sql).bind(...args).first();
     if (!row) throw new HttpError(404, "Record not found.");
     return json(row);
@@ -561,18 +541,13 @@ async function crud(request, env, user, table, id) {
       if (rowId !== user.member_id) throw new HttpError(403, "You can only edit your own company.");
       return json(memberSelfView(await updateRow(db, "members", rowId, pick(b, MEMBER_SELF_EDIT))));
     }
-    if (ownPipeline) {
-      const data = pick(b, (await columnsOf(db, table)).filter((c) => c !== "member_id"));
-      return json(await updateRow(db, table, rowId, data, "AND member_id = ?", [user.member_id]));
-    }
     throw new HttpError(403, "Only RSA admins can change this.");
   }
 
   if (method === "DELETE") {
     let sql = `DELETE FROM ${table} WHERE id = ?`;
     const args = [rowId];
-    if (ownPipeline) { sql += " AND member_id = ?"; args.push(user.member_id); }
-    else requireAdmin(user);
+    requireAdmin(user);
     await deletePhotoOf(env, table, rowId);
     const res = await db.prepare(sql).bind(...args).run();
     if (!res.meta.changes) throw new HttpError(404, "Record not found.");
@@ -584,7 +559,7 @@ async function crud(request, env, user, table, id) {
 /* --------------------------------------------------- section names (menu) */
 
 // Admins can rename the menu sections. Stored as one JSON object; empty = default name.
-const LABEL_KEYS = ["dashboard", "my", "members", "pipeline", "revenue", "expenses", "documents", "employees", "bre26", "admin_group", "access", "import"];
+const LABEL_KEYS = ["dashboard", "my", "members", "revenue", "expenses", "documents", "employees", "bre26", "admin_group", "access", "import"];
 
 async function labelsRoute(request, env, user) {
   const db = env.DB;
