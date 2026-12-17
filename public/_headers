@@ -1,0 +1,15 @@
+# Browsers must check for a new version of the app on every visit, so a deploy
+# never leaves an old app.js talking to a newer API. Unchanged files are not
+# downloaded again (the browser gets a quick "304 Not Modified").
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/app.js
+  Cache-Control: no-cache
+/styles.css
+  Cache-Control: no-cache
+/member-import.js
+  Cache-Control: no-cache
+/xlsx-reader.js
+  Cache-Control: no-cache
