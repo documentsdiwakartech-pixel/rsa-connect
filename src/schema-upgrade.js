@@ -2,6 +2,8 @@
 // so schema changes never need a manual step in the Cloudflare console.
 // Every step is safe to repeat.
 import { BRE_SCHEMA } from "./bre.js";
+import { EXPENSE_FILES_SCHEMA } from "./expense-files.js";
+import { REVIEW_SCHEMA, seedDepartments } from "./review.js";
 
 const DOCUMENT_COLUMNS = {
   parent_id: "INTEGER",
@@ -35,5 +37,19 @@ async function upgrade(db) {
   steps.push(db.prepare("CREATE INDEX IF NOT EXISTS idx_documents_parent ON documents(parent_id)"));
   for (const sql of BRE_SCHEMA) steps.push(db.prepare(sql));
   steps.push(db.prepare("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT DEFAULT (datetime('now')))"));
+  // Expenses: who checked and verified the bill.
+  const exp = new Set((await db.prepare("PRAGMA table_info(expenses)").all()).results.map((c) => c.name));
+  for (const col of ["checked_by", "verified_by"]) if (!exp.has(col)) steps.push(db.prepare(`ALTER TABLE expenses ADD COLUMN ${col} TEXT`));
+  for (const sql of [...EXPENSE_FILES_SCHEMA, ...REVIEW_SCHEMA]) steps.push(db.prepare(sql));
   await db.batch(steps);
+  await seedDepartments(db);
+  // The document date used to be filled in automatically with the upload day. It is now the
+  // release date chosen by the admin, so clear the automatic values once.
+  const reset = await db.prepare("SELECT value FROM app_settings WHERE key = 'release_date_reset'").first();
+  if (!reset) {
+    await db.batch([
+      db.prepare("UPDATE documents SET doc_date = NULL WHERE is_folder = 0 AND doc_date = date(created_at)"),
+      db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('release_date_reset', '1')"),
+    ]);
+  }
 }

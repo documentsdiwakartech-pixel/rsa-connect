@@ -7,6 +7,8 @@ import {
 } from "../../src/auth.js";
 import { documentsRoute, listVisible } from "../../src/documents.js";
 import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
+import { expenseFilesRoute, deleteExpenseFiles } from "../../src/expense-files.js";
+import { reviewRoute } from "../../src/review.js";
 
 const REVENUE_STREAMS = ["Membership", "Events", "Legal Cases", "Other Initiative"];
 
@@ -18,8 +20,8 @@ const MEMBER_PUBLIC_FIELDS = [
 // Columns a member login may change on its own company record.
 const MEMBER_SELF_EDIT = ["contact_person", "designation", "mobile", "email", "address", "city", "website", "capacity_mw", "gst_number"];
 
-const ADMIN_ONLY = new Set(["revenue", "expenses", "employees", "bre26", ...BRE_TABLES]);
-const TABLES = new Set(["members", "revenue", "expenses", "employees", "bre26", ...BRE_TABLES]);
+const ADMIN_ONLY = new Set(["revenue", "expenses", "employees", "bre26", "review_departments", ...BRE_TABLES]);
+const TABLES = new Set(["members", "revenue", "expenses", "employees", "bre26", "review_departments", ...BRE_TABLES]);
 
 // List order for tables where newest-first isn't the natural order.
 const ORDER = {
@@ -28,6 +30,7 @@ const ORDER = {
   bre_guests: " ORDER BY sort_order, id",
   bre_speakers: " ORDER BY panel COLLATE NOCASE, name COLLATE NOCASE",
   bre_team: " ORDER BY name COLLATE NOCASE",
+  review_departments: " ORDER BY sort_order, id",
 };
 
 class HttpError extends Error {
@@ -501,7 +504,9 @@ async function crud(request, env, user, table, id) {
 
   if (!id) {
     if (method === "GET") {
-      let sql = `SELECT * FROM ${table}`;
+      let sql = table === "expenses"
+        ? "SELECT *, (SELECT COUNT(*) FROM expense_files WHERE expense_id = expenses.id) AS file_count FROM expenses"
+        : `SELECT * FROM ${table}`;
       const args = [];
       if (!admin && table === "members") sql += " WHERE status = 'Active'";
       sql += table === "members" ? " ORDER BY name COLLATE NOCASE" : ORDER[table] || " ORDER BY created_at DESC, id DESC";
@@ -549,6 +554,7 @@ async function crud(request, env, user, table, id) {
     const args = [rowId];
     requireAdmin(user);
     await deletePhotoOf(env, table, rowId);
+    if (table === "expenses") await deleteExpenseFiles(env, rowId);
     const res = await db.prepare(sql).bind(...args).run();
     if (!res.meta.changes) throw new HttpError(404, "Record not found.");
     return json({ ok: true });
@@ -559,7 +565,7 @@ async function crud(request, env, user, table, id) {
 /* --------------------------------------------------- section names (menu) */
 
 // Admins can rename the menu sections. Stored as one JSON object; empty = default name.
-const LABEL_KEYS = ["dashboard", "my", "members", "revenue", "expenses", "documents", "employees", "bre26", "admin_group", "access", "import"];
+const LABEL_KEYS = ["dashboard", "my", "members", "revenue", "expenses", "documents", "employees", "review", "bre26", "admin_group", "access", "import"];
 
 async function labelsRoute(request, env, user) {
   const db = env.DB;
@@ -607,6 +613,8 @@ export async function onRequest({ request, env, params, data }) {
     if (a === "import" && b === "members" && method === "POST") return await importMembers(request, env, user);
     if (a === "members" && b && c === "access" && method === "POST") return await memberAccess(env, user, Number(b));
     if (a === "documents") return await documentsRoute({ request, env, user, id: b, action: c, json, HttpError });
+    if (a === "expense-files") { requireAdmin(user); return await expenseFilesRoute({ request, env, user, expenseId: b, fileId: c, json, HttpError }); }
+    if (a === "review") { requireAdmin(user); return await reviewRoute({ request, env, user, sub: b, id: c, json, HttpError }); }
     if (a === "bre-photo") { requireAdmin(user); return await photoRoute({ request, env, table: b, id: c, json, HttpError }); }
     if (a === "bre_stalls" && b === "bulk" && method === "POST") { requireAdmin(user); return await bulkStalls(request, env, json, HttpError); }
     if (TABLES.has(a) && !c) return await crud(request, env, user, a, b);

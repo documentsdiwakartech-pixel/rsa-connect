@@ -7,7 +7,7 @@ A members-only web platform for the Rajasthan Solar Association. It runs on **Cl
 | Dashboard | Member counts, finances, renewals due | Active members, own membership validity, shared documents |
 | Members | All members, full details, edit, import | Directory of **active** members with authorised person and contact |
 | Member page | Contact, membership & fees, payments, login access | Contact info; full details only for own company |
-| Revenue, Approval/Expenses, Employees (RSA staff), BRE 26 | ✓ | — |
+| Revenue, Approval/Expenses, Employees (RSA staff), Department Review, BRE 26 | ✓ | — |
 | Documents | All; choose "Admin only" or "All members" per document | Shared documents only |
 | Logins & access, Import members | ✓ | — |
 
@@ -80,6 +80,22 @@ Each member signs in with their **email** (the first one in the sheet) or **regi
 Send codes from the CSV, or open a member → **Member login → Create login / Reset access code**. That screen has ready-made WhatsApp and email messages. If a member forgets their password, issue a new code the same way.
 
 ---
+
+## Approval/Expenses
+
+Each expense has **Checked by**, **Verified by** and **Approved by**. Attach bills or supporting documents in the expense form (any file type, up to 95 MB each, stored in the R2 bucket under `expense-files/`). The list shows how many files each expense has; open the expense to view, download or delete them. Deleting an expense deletes its files.
+
+## Documents: names and release dates
+
+When uploading, each file name can be edited before **Start upload**, and a **Release date** (the date the document was issued) can be set. Both can be changed later with the pencil button. Sort the list by name, release date or recently added. Older documents whose date was only the upload day are shown with **Add date**.
+
+## Department Review
+
+Admin only, below Employees in the menu.
+
+- **Departments**: the 8 RSA roles (Research Officer, Office Key Person, Digital Marketing, Graphic Designer, Account Executive, Office & Field Executive, CEO, CTO) with their 4 KRAs each are added on first run. Edit them here and set each Head from Employees.
+- **Department Reports**: one card per department for a date. **File report** opens a form prefilled with the KRAs: a value and additional information per line, **Add line**, Health (On track / Needs attention), Open issues and the Head's remarks. **Save draft** or **Submit**.
+- **Review Summary**: Reported x / 8, On track, Need attention and With open issues. **Day comparison** shows every department for a date, with an optional **Compare with** date. **Month** shows a coloured square per department per day; click one to open that report. **Print / PDF** and **Download Excel** (CSV that opens in Excel).
 
 ## Rename menu sections
 

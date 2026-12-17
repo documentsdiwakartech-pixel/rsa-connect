@@ -47,6 +47,8 @@ const ICONS = {
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
   store: '<path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M2 7h20v3a2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0 2 2 0 0 1-4 0Z"/>',
   flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
 };
 const icon = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -120,6 +122,7 @@ const PILL = {
   Pending: "amber", "In process": "amber", Partial: "amber", "Under construction": "amber",
   Inactive: "gray", Left: "gray", Dropped: "gray", Complimentary: "gray", "Admin only": "gray",
   Rejected: "red",
+  Submitted: "green", "On track": "green", "Needs attention": "amber", Draft: "gray", "Not filed": "gray",
   Booked: "green", Confirmed: "green", Vacant: "gray", Reserved: "amber", Invited: "amber", Blocked: "red", Declined: "red",
 };
 const pill = (v) => (v ? `<span class="pill ${PILL[v] || ""}">${esc(v)}</span>` : dash);
@@ -173,10 +176,13 @@ const MODULES = {
       { key: "amount", label: "Amount (₹)", type: "number", step: "1", required: true },
       { key: "paid_to", label: "Paid to" },
       { key: "status", label: "Status", type: "select", options: ["Pending", "Approved", "Rejected"], default: "Pending" },
+      { key: "checked_by", label: "Checked by" },
+      { key: "verified_by", label: "Verified by" },
       { key: "approved_by", label: "Approved by" },
+      { key: "bills", label: "Bill / supporting documents", type: "files", full: true, hint: "PDF, photos, Excel or any file, up to 95 MB each. You can add more later." },
       { key: "notes", label: "Notes", type: "textarea", full: true },
     ],
-    columns: ["spent_on", "description", "category", "paid_to", "status", "amount"],
+    columns: ["spent_on", "description", "category", "paid_to", "checked_by", "verified_by", "status", "bills", "amount"],
     sum: { key: "amount", label: "Total", fmt: "inr" },
   },
   employees: {
@@ -211,6 +217,18 @@ const MODULES = {
     ],
     columns: ["name", "participation", "contact_person", "phone", "payment_status", "amount"],
     sum: { key: "amount", label: "Total", fmt: "inr" },
+  },
+  review_departments: {
+    label: "Departments", singular: "department", icon: "clipboard", titleKey: "name",
+    fields: [
+      { key: "name", label: "Department / role", required: true },
+      { key: "head", label: "Head (employee)", type: "select", options: [] },
+      { key: "items", label: "Key responsibilities (one per line)", type: "textarea", full: true, hint: "These become the update lines of each daily report." },
+      { key: "color", label: "Colour", type: "select", options: ["Orange", "Blue", "Green", "Purple", "Teal", "Amber", "Pink", "Gray"], default: "Orange" },
+      { key: "sort_order", label: "Order", type: "number", step: "1" },
+      { key: "active", label: "Active", type: "select", options: ["Yes", "No"], default: "Yes", hint: "Inactive departments are hidden from reports." },
+    ],
+    columns: ["sort_order", "name", "head", "items", "active"],
   },
   bre_stalls: {
     label: "Stalls", singular: "stall", icon: "store", titleKey: "stall_no", filterKey: "status",
@@ -384,7 +402,7 @@ async function loadLabels() {
 // Default section names, in menu order. "my" is the member-only "My membership" page.
 const SECTION_NAMES = [
   ["dashboard", "Dashboard"], ["members", "Members"], ["revenue", "Revenue"],
-  ["expenses", "Approval/Expenses"], ["documents", "Documents"], ["employees", "Employees"], ["bre26", "BRE 26"],
+  ["expenses", "Approval/Expenses"], ["documents", "Documents"], ["employees", "Employees"], ["review", "Department Review"], ["bre26", "BRE 26"],
   ["admin_group", "Administration (heading)"], ["access", "Logins & access"], ["import", "Import members"],
   ["my", "My membership (members only)"],
 ];
@@ -420,6 +438,7 @@ function navItems() {
       ["expenses", lbl("expenses", "Approval/Expenses"), "receipt", c.expenses],
       ["documents", lbl("documents", "Documents"), "folder", c.documents],
       ["employees", lbl("employees", "Employees"), "idcard", c.employees],
+      ["review", lbl("review", "Department Review"), "clipboard"],
       ["bre26", lbl("bre26", "BRE 26"), "ticket", c.bre26],
       ["-", lbl("admin_group", "Administration")],
       ["access", lbl("access", "Logins & access"), "shield", c.users],
@@ -469,6 +488,7 @@ async function render() {
     if (page === "import" && isAdmin()) return importPage(view);
     if (page === "documents") return await docsPage(view, id);
     if (page === "bre26" && isAdmin()) return await brePage(view, sub);
+    if (page === "review" && isAdmin()) return await reviewPage(view, sub);
     if (MODULES[page] && isAdmin()) return await modulePage(view, page);
     view.innerHTML = `<div class="empty">This page doesn't exist or isn't available to your account. <a href="#/">Go to the dashboard</a>.</div>`;
   } catch (e) {
@@ -878,6 +898,7 @@ async function modulePage(view, key) {
 
 function moduleCell(mod, key, row) {
   const f = mod.fields.find((x) => x.key === key) || {};
+  if (f.type === "files") return { html: row.file_count ? `<span class="att-count" title="${row.file_count} file${row.file_count > 1 ? "s" : ""} attached">${icon("file")}${row.file_count}</span>` : dash, cls: "nowrap" };
   const v = row[key];
   if (v === null || v === undefined || v === "") return { html: dash };
   if (f.type === "member") return { html: `<a href="#/members/${v}" onclick="event.stopPropagation()">${esc(memberName(v) || "Member #" + v)}</a>` };
@@ -942,15 +963,32 @@ function drawModule(key) {
 
 async function openModuleForm(key, row = null, prefill = {}) {
   const mod = MODULES[key];
+  const filesField = mod.fields.find((f) => f.type === "files");
   if (isAdmin() && mod.fields.some((f) => f.type === "member")) await loadMembers().catch(() => {});
   const fields = mod.fields.filter((f) => isAdmin() || !f.admin);
   openForm({
     title: row ? `Edit ${mod.singular}` : `Add ${mod.singular}`,
     fields, values: row || prefill,
     onSave: async (data) => {
-      if (row) await api(`${key}/${row.id}`, { method: "PUT", body: data });
-      else await api(key, { method: "POST", body: data });
-      toast(row ? "Saved" : `${mod.singular[0].toUpperCase()}${mod.singular.slice(1)} added`);
+      const saved = row ? await api(`${key}/${row.id}`, { method: "PUT", body: data }) : await api(key, { method: "POST", body: data });
+      const picked = filesField ? [...($("#f-" + filesField.key)?.files || [])] : [];
+      if (picked.length) {
+        const failed = [];
+        for (const file of picked) {
+          $("#att-chosen").textContent = `Uploading ${file.name}…`;
+          try { await uploadAttachment(saved.id, file); } catch (e) { failed.push(`${file.name}: ${e.message}`); }
+        }
+        if (failed.length) {
+          // The expense is saved and the other files are attached. Keep the dialog open on the
+          // saved expense so only the failed files need choosing again.
+          row = saved;
+          $("#f-" + filesField.key).value = "";
+          $("#att-chosen").textContent = "No new files chosen";
+          drawAttachments(saved.id);
+          throw new Error(`Saved, but ${failed.length} file${failed.length > 1 ? "s" : ""} didn't upload. Choose ${failed.length > 1 ? "them" : "it"} again to retry. ${failed.join("; ")}`);
+        }
+      }
+      toast(row ? "Saved" : `${mod.singular[0].toUpperCase()}${mod.singular.slice(1)} added${picked.length ? ` with ${picked.length} file${picked.length > 1 ? "s" : ""}` : ""}`);
     },
     onDelete: row ? async () => {
       if (!confirm(`Delete “${row[mod.titleKey] || mod.singular}”? This can't be undone.`)) return false;
@@ -958,6 +996,16 @@ async function openModuleForm(key, row = null, prefill = {}) {
       toast("Deleted");
     } : null,
   });
+  if (filesField) {
+    const input = $("#f-" + filesField.key);
+    input.addEventListener("change", () => {
+      const n = input.files.length;
+      const big = [...input.files].filter((f) => f.size > MAX_UPLOAD);
+      $("#att-chosen").textContent = big.length ? `Too large (over 95 MB): ${big.map((f) => f.name).join(", ")}` : n ? `${n} new file${n > 1 ? "s" : ""} will upload when you save: ${[...input.files].map((f) => f.name).join(", ")}` : "No new files chosen";
+      if (big.length) input.value = "";
+    });
+    if (row) drawAttachments(row.id);
+  }
 }
 
 /* =========================================================== BRE 26 */
@@ -1204,6 +1252,272 @@ async function brePeople(body, key) {
   draw();
 }
 
+/* =========================================================== Department Review */
+const REVIEW_TABS = [["summary", "Review Summary", "clipboard"], ["reports", "Department Reports", "file"], ["departments", "Departments", "users"]];
+const DEPT_COLORS = { Orange: "#ea580c", Blue: "#2563eb", Green: "#16a34a", Purple: "#7c3aed", Teal: "#0d9488", Amber: "#d97706", Pink: "#db2777", Gray: "#6b7280" };
+const deptDot = (d) => `<i class="dept-dot" style="background:${DEPT_COLORS[d?.color] || DEPT_COLORS.Gray}"></i>`;
+const isoDay = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+const longDate = (iso) => (iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "");
+const reportHealth = (r) => (!r ? "Not filed" : r.status !== "Submitted" ? "Draft" : r.health || "Submitted");
+
+async function reviewPage(view, tab) {
+  if (!REVIEW_TABS.some(([k]) => k === tab)) tab = "summary";
+  const ui = (state.ui.review ||= { date: isoDay(), compare: "", mode: "day", month: isoDay().slice(0, 7) });
+  const title = lbl("review", "Department Review");
+  view.innerHTML = `
+    ${pageHead({ icon: "clipboard", title: esc(title), lede: "One report per department per day: its updates, health, open issues and the head's remarks.",
+      actions: tab === "departments" ? "" : `<button class="btn" id="rv-print">${icon("printer")}Print / PDF</button>${tab === "summary" ? `<button class="btn" id="rv-csv">${icon("download")}Download Excel</button>` : ""}` })}
+    <nav class="tabs bre-tabs" aria-label="${esc(title)} sections">${REVIEW_TABS.map(([k, l, ic]) =>
+      `<a href="#/review/${k}" class="${k === tab ? "active" : ""}" ${k === tab ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>
+    <div id="rv-body" data-print-title="${esc(title)} · ${esc(REVIEW_TABS.find(([k]) => k === tab)[1])}"><div class="muted">Loading…</div></div>`;
+  $("#rv-print")?.addEventListener("click", () => window.print());
+  const body = $("#rv-body");
+  const [depts, employees] = await Promise.all([api("review_departments"), api("employees").catch(() => [])]);
+  if (!body.isConnected) return;
+  MODULES.review_departments.fields.find((f) => f.key === "head").options = employees.filter((e) => e.status !== "Left").map((e) => e.name);
+  if (tab === "departments") return breTable(body, "review_departments");
+  const active = depts.filter((d) => d.active !== "No");
+  if (!active.length) {
+    body.innerHTML = `<div class="empty"><b>No departments yet.</b><br><a href="#/review/departments">Add departments</a> first.</div>`;
+    return;
+  }
+  if (tab === "reports") return reviewReports(body, active, ui);
+  return reviewSummary(body, active, ui);
+}
+
+async function reviewSummary(body, depts, ui) {
+  const load = (date) => (date ? api(`review/reports?date=${date}`) : Promise.resolve([]));
+  const [today, other] = await Promise.all([load(ui.date), load(ui.compare)]);
+  if (!body.isConnected) return;
+  const byDept = (list) => new Map(list.map((r) => [r.department_id, r]));
+  const t = byDept(today), o = byDept(other);
+  const submitted = today.filter((r) => r.status === "Submitted" && depts.some((d) => d.id === r.department_id));
+  const updates = (r) => (r?.items || []).filter((x) => x.value || x.info)
+    .map((x) => `<li><b>${esc(x.label || "Update")}</b>${x.value ? `: ${esc(x.value)}` : ""}${x.info ? ` <span class="muted">· ${esc(x.info)}</span>` : ""}</li>`).join("");
+  const cell = (r) => `${pill(reportHealth(r))}`;
+  body.innerHTML = `
+    <div class="stats">
+      ${stat("clipboard", "Reported", `${submitted.length} / ${depts.length}`, `${today.filter((r) => r.status === "Draft").length} draft${today.filter((r) => r.status === "Draft").length === 1 ? "" : "s"}`)}
+      ${stat("check", "On track", num(submitted.filter((r) => r.health === "On track").length, 0), "", "good")}
+      ${stat("alert", "Need attention", num(submitted.filter((r) => r.health === "Needs attention").length, 0))}
+      ${stat("chat", "With open issues", num(today.filter((r) => (r.open_issues || "").trim()).length, 0))}
+    </div>
+    <div class="seg no-print" role="tablist">
+      <button type="button" class="${ui.mode === "day" ? "on" : ""}" data-mode="day">Day comparison</button>
+      <button type="button" class="${ui.mode === "month" ? "on" : ""}" data-mode="month">Month</button>
+    </div>
+    <div id="rv-mode"></div>`;
+  $$("[data-mode]").forEach((b) => b.addEventListener("click", () => { ui.mode = b.dataset.mode; reviewSummary(body, depts, ui); }));
+  $("#rv-csv").onclick = () => (ui.mode === "month" ? monthCsv() : dayCsv());
+
+  const dayCsv = () => downloadCsv(`department-review-${ui.date}.csv`, [
+    ["Department", "Head", "Date", "Status", "Health", "Updates", "Open issues", "Head's remarks"],
+    ...depts.map((d) => { const r = t.get(d.id); return [d.name, d.head || "", ui.date, r ? r.status : "Not filed", r?.health || "",
+      (r?.items || []).filter((x) => x.value || x.info).map((x) => `${x.label}: ${x.value}${x.info ? ` (${x.info})` : ""}`).join("\n"), r?.open_issues || "", r?.remarks || ""]; }),
+  ]);
+  let monthRows = [];
+  const monthCsv = () => {
+    const days = daysIn(ui.month);
+    downloadCsv(`department-review-${ui.month}.csv`, [
+      ["Department", ...days.map((d) => d.slice(8))],
+      ...depts.map((d) => [d.name, ...days.map((day) => { const r = monthRows.find((x) => x.department_id === d.id && x.report_date === day); return r ? reportHealth(r) : ""; })]),
+    ]);
+  };
+
+  const box = $("#rv-mode");
+  if (ui.mode === "day") {
+    box.innerHTML = `<div class="card">
+      <div class="rv-head"><div><h3>${esc(longDate(ui.date))}</h3><p class="sub">${ui.compare ? `Compared with ${esc(longDate(ui.compare))}` : "Choose a Compare with date to see another day side by side."}</p></div>
+        <div class="rv-dates no-print">
+          <label class="field"><span>Date</span><input type="date" id="rv-date" value="${ui.date}"></label>
+          <label class="field"><span>Compare with</span><input type="date" id="rv-compare" value="${ui.compare}"></label>
+          ${ui.compare ? `<button class="btn btn-sm" id="rv-clear">Clear</button>` : ""}
+        </div></div>
+      <div class="table-wrap"><table class="rv-table">
+        <thead><tr><th>Department</th><th>Health</th><th>Department updates</th><th>Open issues</th><th>Head's remarks</th>${ui.compare ? `<th class="cmp">${esc(longDate(ui.compare))}</th>` : ""}</tr></thead>
+        <tbody>${depts.map((d) => { const r = t.get(d.id), c = o.get(d.id); return `<tr data-dept="${d.id}" title="Open the report">
+          <td class="nowrap"><div class="dept-name">${deptDot(d)}<div><b>${esc(d.name)}</b>${d.head ? `<div class="s">${esc(d.head)}</div>` : ""}</div></div></td>
+          <td>${cell(r)}</td>
+          <td class="wrap">${updates(r) ? `<ul class="rv-updates">${updates(r)}</ul>` : dash}</td>
+          <td class="wrap">${r?.open_issues ? esc(r.open_issues) : dash}</td>
+          <td class="wrap">${r?.remarks ? esc(r.remarks) : dash}</td>
+          ${ui.compare ? `<td class="wrap cmp">${cell(c)}${updates(c) ? `<ul class="rv-updates small">${updates(c)}</ul>` : ""}</td>` : ""}</tr>`; }).join("")}</tbody>
+      </table></div></div>`;
+    $("#rv-date").addEventListener("change", (e) => { if (e.target.value) { ui.date = e.target.value; reviewSummary(body, depts, ui); } });
+    $("#rv-compare").addEventListener("change", (e) => { ui.compare = e.target.value; reviewSummary(body, depts, ui); });
+    $("#rv-clear")?.addEventListener("click", () => { ui.compare = ""; reviewSummary(body, depts, ui); });
+    $$("[data-dept]").forEach((tr) => tr.addEventListener("click", () => openReport(depts.find((d) => d.id === Number(tr.dataset.dept)), ui.date, t.get(Number(tr.dataset.dept)), () => reviewSummary(body, depts, ui))));
+    return;
+  }
+
+  const days = daysIn(ui.month);
+  box.innerHTML = '<div class="muted">Loading…</div>';
+  monthRows = await api(`review/reports?from=${days[0]}&to=${days.at(-1)}`);
+  if (!box.isConnected) return;
+  const today0 = isoDay();
+  box.innerHTML = `<div class="card">
+    <div class="rv-head"><div><h3>${esc(new Date(ui.month + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" }))}</h3>
+      <p class="sub">Each square is one day. Click a square to open that day's report.</p></div>
+      <div class="rv-dates no-print"><label class="field"><span>Month</span><input type="month" id="rv-month" value="${ui.month}"></label></div></div>
+    <div class="legend rv-legend"><span><i class="sw rv-on"></i>On track</span><span><i class="sw rv-att"></i>Needs attention</span><span><i class="sw rv-draft"></i>Draft</span><span><i class="sw rv-none"></i>Not filed</span></div>
+    <div class="table-wrap"><table class="rv-month">
+      <thead><tr><th>Department</th>${days.map((d) => `<th class="${d === today0 ? "today" : ""}">${Number(d.slice(8))}</th>`).join("")}<th class="num">Filed</th></tr></thead>
+      <tbody>${depts.map((d) => {
+        const mine = monthRows.filter((r) => r.department_id === d.id);
+        return `<tr><td class="nowrap"><div class="dept-name">${deptDot(d)}<b>${esc(d.name)}</b></div></td>${days.map((day) => {
+          const r = mine.find((x) => x.report_date === day);
+          const cls = !r ? "rv-none" : r.status !== "Submitted" ? "rv-draft" : r.health === "Needs attention" ? "rv-att" : "rv-on";
+          return `<td><button type="button" class="rv-cell ${cls}${r?.has_issues ? " issues" : ""}" data-day="${day}" data-d="${d.id}" title="${esc(d.name)} · ${esc(longDate(day))}: ${esc(reportHealth(r))}${r?.has_issues ? " · open issues" : ""}"></button></td>`;
+        }).join("")}<td class="num"><b>${mine.filter((r) => r.status === "Submitted").length}</b></td></tr>`;
+      }).join("")}</tbody></table></div></div>`;
+  $("#rv-month").addEventListener("change", (e) => { if (e.target.value) { ui.month = e.target.value; reviewSummary(body, depts, ui); } });
+  $$(".rv-cell").forEach((b) => b.addEventListener("click", async () => {
+    const dept = depts.find((d) => d.id === Number(b.dataset.d));
+    const rep = (await api(`review/reports?date=${b.dataset.day}`)).find((r) => r.department_id === dept.id);
+    openReport(dept, b.dataset.day, rep, () => reviewSummary(body, depts, ui));
+  }));
+}
+
+function daysIn(month) {
+  const [y, m] = month.split("-").map(Number);
+  const n = new Date(y, m, 0).getDate();
+  return Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
+}
+
+function downloadCsv(name, rows) {
+  const csv = "\ufeff" + rows.map((r) => r.map((v) => {
+    let s = String(v ?? "");
+    if (/^[=+\-@]/.test(s)) s = "'" + s; // stop spreadsheet formulas
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }).join(",")).join("\r\n");
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function reviewReports(body, depts, ui) {
+  const list = await api(`review/reports?date=${ui.date}`);
+  if (!body.isConnected) return;
+  const byDept = new Map(list.map((r) => [r.department_id, r]));
+  body.innerHTML = `
+    <div class="card card-pad rv-datebar no-print"><label class="field"><span>Date</span><input type="date" id="rr-date" value="${ui.date}"></label>
+      <span class="muted small">${list.filter((r) => r.status === "Submitted").length} of ${depts.length} submitted · ${list.filter((r) => r.status === "Draft").length} draft</span></div>
+    <div class="dept-grid">${depts.map((d) => {
+      const r = byDept.get(d.id);
+      const filled = (r?.items || []).filter((x) => x.value || x.info);
+      return `<article class="card dept-card">
+        <header><div class="dept-name">${deptDot(d)}<div><h3>${esc(d.name)}</h3><div class="s">Head: ${esc(d.head || "not set")}</div></div></div>${pill(reportHealth(r))}</header>
+        ${r ? `${filled.length ? `<ul class="rv-updates">${filled.slice(0, 4).map((x) => `<li><b>${esc(x.label)}</b>${x.value ? `: ${esc(x.value)}` : ""}</li>`).join("")}${filled.length > 4 ? `<li class="muted">+${filled.length - 4} more</li>` : ""}</ul>` : '<p class="muted small">No updates entered.</p>'}
+          ${r.open_issues ? `<p class="small issue">${icon("alert")}${esc(r.open_issues)}</p>` : ""}
+          <p class="muted small">${r.status === "Submitted" ? `Submitted${r.submitted_at ? " " + esc(fmtDate(r.submitted_at.slice(0, 10))) : ""}` : "Draft saved"}${r.filed_by ? ` by ${esc(r.filed_by)}` : ""}</p>`
+          : '<p class="muted small">No report filed for this day.</p>'}
+        <button class="btn ${r ? "" : "btn-primary"} btn-block no-print" data-file="${d.id}">${icon(r ? "edit" : "plus")}${r ? (r.status === "Submitted" ? "View / edit report" : "Continue draft") : "File report"}</button>
+      </article>`;
+    }).join("")}</div>`;
+  $("#rr-date").addEventListener("change", (e) => { if (e.target.value) { ui.date = e.target.value; reviewReports(body, depts, ui); } });
+  $$("[data-file]").forEach((b) => b.addEventListener("click", () => {
+    const d = depts.find((x) => x.id === Number(b.dataset.file));
+    openReport(d, ui.date, byDept.get(d.id), () => reviewReports(body, depts, ui));
+  }));
+}
+
+// The daily report dialog: update lines (label, value, extra info), health, open issues, head's remarks.
+function openReport(dept, date, report, onDone) {
+  let dlg = $("#report-dialog");
+  if (!dlg) {
+    dlg = Object.assign(document.createElement("dialog"), { id: "report-dialog", className: "dialog report-modal" });
+    document.body.append(dlg);
+  }
+  const defaults = String(dept.items || "").split("\n").map((x) => x.trim()).filter(Boolean).map((label) => ({ label, value: "", info: "" }));
+  let items = report?.items?.length ? report.items.map((x) => ({ ...x })) : defaults;
+  if (!items.length) items = [{ label: "", value: "", info: "" }];
+  const row = (x, i) => `<div class="rp-item" data-i="${i}">
+      <input class="rp-label" value="${esc(x.label)}" placeholder="Update / responsibility" aria-label="Update ${i + 1}">
+      <input class="rp-value" value="${esc(x.value)}" placeholder="Value / status" aria-label="Value ${i + 1}">
+      <button type="button" class="icon-btn danger" data-del="${i}" title="Remove line">${icon("trash")}</button>
+      <input class="rp-info" value="${esc(x.info)}" placeholder="Additional information (optional)" aria-label="Additional information ${i + 1}"></div>`;
+  const collect = () => $$("#report-dialog .rp-item").map((el) => ({
+    label: el.querySelector(".rp-label").value, value: el.querySelector(".rp-value").value, info: el.querySelector(".rp-info").value }));
+  dlg.innerHTML = `<form method="dialog" class="rp-form">
+    <header class="dialog-head rp-head"><div><h2>${deptDot(dept)}${esc(dept.name)} · ${esc(longDate(date))}</h2>
+      <p class="muted small">${report ? (report.status === "Submitted" ? `Submitted report${report.filed_by ? ` · by ${esc(report.filed_by)}` : ""}` : "Draft report") : "New daily report"}</p></div>
+      <button type="button" class="icon-btn" data-rp-close aria-label="Close">${icon("x")}</button></header>
+    <div class="rp-body">
+      <h4>Department updates</h4>
+      <div id="rp-items">${items.map(row).join("")}</div>
+      <button type="button" class="btn btn-sm" id="rp-add">${icon("plus")}Add line</button>
+      <div class="form-grid rp-grid">
+        <div class="field"><label for="rp-health">Health <span class="req">*</span></label><select id="rp-health"><option value="">—</option>${["On track", "Needs attention"].map((h) => `<option ${report?.health === h ? "selected" : ""}>${h}</option>`).join("")}</select></div>
+        <div class="field full"><label for="rp-issues">Open issues</label><textarea id="rp-issues" placeholder="Anything blocked or needing a decision">${esc(report?.open_issues || "")}</textarea></div>
+        <div class="field full"><label for="rp-remarks">Department Head's Remarks${dept.head ? ` (${esc(dept.head)})` : ""}</label><textarea id="rp-remarks">${esc(report?.remarks || "")}</textarea></div>
+      </div>
+      <p class="form-error" id="rp-error"></p>
+    </div>
+    <footer class="dialog-foot rp-foot">
+      ${report ? `<button type="button" class="btn danger" id="rp-delete">${icon("trash")}Delete</button><span class="spacer"></span>` : '<span class="spacer"></span>'}
+      <button type="button" class="btn" data-rp-close>Cancel</button>
+      <button type="button" class="btn" id="rp-draft">${icon("file")}Save draft</button>
+      <button type="button" class="btn btn-primary" id="rp-submit">${icon("check")}Submit</button>
+    </footer></form>`;
+  const redraw = (list) => { $("#rp-items").innerHTML = list.map(row).join(""); bindDel(); };
+  const bindDel = () => $$("#report-dialog [data-del]").forEach((b) => b.addEventListener("click", () => {
+    const list = collect(); list.splice(Number(b.dataset.del), 1); redraw(list.length ? list : [{ label: "", value: "", info: "" }]);
+  }));
+  bindDel();
+  $("#rp-add").addEventListener("click", () => { redraw([...collect(), { label: "", value: "", info: "" }]); $$("#report-dialog .rp-label").at(-1).focus(); });
+  $$("#report-dialog [data-rp-close]").forEach((b) => b.addEventListener("click", () => dlg.close()));
+  const save = async (status, btn) => {
+    $("#rp-error").textContent = "";
+    if (status === "Submitted" && !$("#rp-health").value) { $("#rp-error").textContent = "Choose the health (On track or Needs attention) before submitting."; $("#rp-health").focus(); return; }
+    btn.disabled = true;
+    try {
+      await api("review/reports", { method: "PUT", body: { department_id: dept.id, report_date: date, status, health: $("#rp-health").value || null,
+        items: collect(), open_issues: $("#rp-issues").value, remarks: $("#rp-remarks").value } });
+      toast(status === "Submitted" ? "Report submitted" : "Draft saved");
+      dlg.close();
+      onDone();
+    } catch (e) { $("#rp-error").textContent = e.message; } finally { btn.disabled = false; }
+  };
+  $("#rp-draft").addEventListener("click", (e) => save("Draft", e.currentTarget));
+  $("#rp-submit").addEventListener("click", (e) => save("Submitted", e.currentTarget));
+  $("#rp-delete")?.addEventListener("click", async () => {
+    if (!confirm(`Delete the ${dept.name} report for ${longDate(date)}?`)) return;
+    try { await api(`review/reports/${report.id}`, { method: "DELETE" }); toast("Report deleted"); dlg.close(); onDone(); } catch (e) { $("#rp-error").textContent = e.message; }
+  });
+  dlg.showModal();
+}
+
+/* =========================================================== expense bills */
+function uploadAttachment(expenseId, file) {
+  return fetch(`/api/expense-files/${expenseId}?name=${encodeURIComponent(file.name)}`, {
+    method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: file,
+  }).then(async (res) => {
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || `Upload failed (${res.status})`);
+    return out;
+  });
+}
+
+async function drawAttachments(expenseId) {
+  const box = $("#att-list");
+  if (!box) return;
+  box.innerHTML = '<span class="muted small">Loading files…</span>';
+  let files = [];
+  try { files = await api(`expense-files/${expenseId}`); } catch (e) { box.innerHTML = `<span class="small" style="color:var(--red)">${esc(e.message)}</span>`; return; }
+  if (!$("#att-list")) return;
+  box.innerHTML = files.length ? files.map((f) => `<div class="att-item">${icon("file")}
+      <a href="/api/expense-files/${expenseId}/${f.id}" target="_blank" rel="noopener">${esc(f.file_name)}</a>
+      <span class="muted small">${fmtSize(f.size_bytes || 0)}</span>
+      <a class="icon-btn" href="/api/expense-files/${expenseId}/${f.id}?download=1" title="Download">${icon("download")}</a>
+      <button type="button" class="icon-btn" data-att-del="${f.id}" title="Delete file">${icon("trash")}</button></div>`).join("")
+    : '<span class="muted small">No files attached yet.</span>';
+  box.querySelectorAll("[data-att-del]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Delete this file?")) return;
+    try { await api(`expense-files/${expenseId}/${b.dataset.attDel}`, { method: "DELETE" }); toast("File deleted"); drawAttachments(expenseId); render(); }
+    catch (e) { toast(e.message, true); }
+  }));
+}
+
 /* =========================================================== form dialog */
 let formCtx = null;
 
@@ -1221,6 +1535,10 @@ function fieldHtml(f, value) {
     input = `<select id="${id}" name="${f.key}"><option value="">—</option>${state.members.map((m) => `<option value="${m.id}" ${m.id === Number(v) ? "selected" : ""}>${esc(m.name)}${m.status === "Inactive" ? " (inactive)" : ""}</option>`).join("")}</select>`;
   } else if (f.type === "docfolder") {
     input = `<select id="${id}" name="${f.key}"><option value="">Documents (top level)</option>${f.options.map((o) => `<option value="${o.id}" ${o.id === Number(v) ? "selected" : ""}>${esc(o.title)}</option>`).join("")}</select>`;
+  } else if (f.type === "files") {
+    input = `<div class="att-box"><div class="att-list" id="att-list"></div>
+      <label class="btn btn-sm att-pick">${icon("upload")}Choose files<input type="file" id="${id}" multiple hidden></label>
+      <span class="muted small" id="att-chosen">No new files chosen</span></div>`;
   } else if (f.type === "textarea") {
     input = `<textarea id="${id}" name="${f.key}">${esc(v)}</textarea>`;
   } else {
@@ -1249,6 +1567,7 @@ $("#form").addEventListener("submit", async (e) => {
   const { fields, onSave } = formCtx;
   const data = {};
   for (const f of fields) {
+    if (f.type === "files") continue;
     const el = $("#form").elements[f.key];
     let v = el.value.trim();
     if (f.required && !v) { $("#form-error").textContent = `${f.label} is required.`; el.focus(); return; }
@@ -1502,6 +1821,11 @@ async function docsPage(view, folderId) {
     <div class="toolbar">
       <div class="search-box">${icon("search")}<input class="search-input" id="doc-search" type="search" placeholder="Search all documents…" value="${esc(ui.q)}"></div>
       ${folder && admin ? `<span class="pill ${folder.visibility === "All members" ? "green" : "gray"}">${folder.visibility === "All members" ? "Shared with all members" : "Admin only"}</span>` : ""}
+      <select class="filter" id="doc-sort" aria-label="Sort documents">
+        <option value="name" ${!ui.sort || ui.sort === "name" ? "selected" : ""}>Sort: Name</option>
+        <option value="release" ${ui.sort === "release" ? "selected" : ""}>Sort: Release date (newest)</option>
+        <option value="added" ${ui.sort === "added" ? "selected" : ""}>Sort: Recently added</option>
+      </select>
       <span class="summary" id="doc-summary"></span>
     </div>
     <div id="doc-drop" class="doc-drop-wrap">
@@ -1515,8 +1839,12 @@ async function docsPage(view, folderId) {
 
   const draw = () => {
     const q = ui.q.trim().toLowerCase();
-    const rows = q ? docs.filter((d) => d.title.toLowerCase().includes(q) || String(d.category || "").toLowerCase().includes(q))
+    let rows = q ? docs.filter((d) => d.title.toLowerCase().includes(q) || String(d.category || "").toLowerCase().includes(q))
                    : docs.filter((d) => (d.parent_id || null) === (folder?.id || null));
+    if (ui.sort && ui.sort !== "name") {
+      const k = ui.sort === "release" ? "doc_date" : "created_at";
+      rows = [...rows].sort((a, b) => (b.is_folder - a.is_folder) || String(b[k] || "").localeCompare(String(a[k] || "")));
+    }
     const files = rows.filter((d) => !d.is_folder);
     $("#doc-summary").innerHTML = rows.length ? `<b>${rows.filter((d) => d.is_folder).length}</b> folders · <b>${files.length}</b> files${files.length ? ` · ${fmtSize(files.reduce((s, d) => s + (d.size_bytes || 0), 0))}` : ""}` : "";
     const list = $("#doc-list");
@@ -1527,11 +1855,12 @@ async function docsPage(view, folderId) {
       return;
     }
     list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="doc-table">
-      <thead><tr><th>Name</th><th>Type</th>${admin ? "<th>Who can see it</th>" : ""}<th>Added</th><th class="num">Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>Type</th><th>Release date</th>${admin ? "<th>Who can see it</th>" : ""}<th>Added</th><th class="num">Actions</th></tr></thead>
       <tbody>${rows.map((d) => `<tr data-id="${d.id}">
         <td class="wrap"><div class="doc-name">${docIcon(d)}<div><span class="t">${esc(d.title)}</span>
           ${q && pathOf(d) ? `<div class="s">in ${esc(pathOf(d))}</div>` : d.category ? `<div class="s">${esc(d.category)}</div>` : ""}</div></div></td>
         <td class="nowrap"><span class="s">${typeLabel(d)}${d.size_bytes ? " · " + fmtSize(d.size_bytes) : ""}</span></td>
+        <td class="nowrap">${d.is_folder ? "" : d.doc_date ? esc(fmtDate(d.doc_date)) : admin ? `<button class="link-btn" data-act="release">${icon("calendar")}Add date</button>` : dash}</td>
         ${admin ? `<td>${d.visibility === "All members" ? '<span class="pill green">All members</span>' : '<span class="pill gray">Admin only</span>'}</td>` : ""}
         <td class="nowrap"><div>${fmtDate(d.created_at)}</div>${admin && d.uploaded_by ? `<div class="s">${esc(d.uploaded_by)}</div>` : ""}</td>
         <td class="num nowrap"><div class="doc-actions">
@@ -1550,11 +1879,12 @@ async function docsPage(view, folderId) {
       });
       tr.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", (e) => {
         e.stopPropagation();
-        ({ view: () => viewDoc(d), rename: () => renameDoc(d), details: () => editDocDetails(d), delete: () => deleteDoc(d) })[b.dataset.act]();
+        ({ view: () => viewDoc(d), rename: () => renameDoc(d), release: () => renameDoc(d), details: () => editDocDetails(d), delete: () => deleteDoc(d) })[b.dataset.act]();
       }));
     });
   };
   $("#doc-search").addEventListener("input", (e) => { ui.q = e.target.value; draw(); });
+  $("#doc-sort").addEventListener("change", (e) => { ui.sort = e.target.value; draw(); });
   draw();
 
   if (!admin) return;
@@ -1622,8 +1952,12 @@ function startUpload(items, folder) {
     <div class="form-grid" style="padding:0 0 8px">
       <div class="field"><label for="up-vis">Who can see these</label><select id="up-vis"><option ${folder?.visibility !== "All members" ? "selected" : ""}>Admin only</option><option ${folder?.visibility === "All members" ? "selected" : ""}>All members</option></select></div>
       <div class="field"><label for="up-cat">Category</label><select id="up-cat"><option value="">—</option>${DOC_CATEGORIES.map((c) => `<option>${c}</option>`).join("")}</select></div>
+      <div class="field"><label for="up-date">Release date</label><input type="date" id="up-date"><span class="hint">Date the document was issued or released. Optional.</span></div>
     </div>
-    <div class="up-list" id="up-list">${ok.slice(0, 200).map((i, n) => `<div class="up-row" id="up-${n}"><span class="up-name">${esc((i.path ? i.path + "/" : "") + i.file.name)}</span><span class="up-size">${fmtSize(i.file.size)}</span><div class="bar-track"><div class="bar-fill" style="width:0"></div></div></div>`).join("")}
+    ${ok.length ? `<div class="up-head"><span>File name <span class="muted">(click to edit)</span></span><span>Size</span></div>` : ""}
+    <div class="up-list" id="up-list">${ok.slice(0, 200).map((i, n) => `<div class="up-row" id="up-${n}">
+      <span class="up-name-wrap">${i.path ? `<span class="up-path" title="${esc(i.path)}">${esc(i.path)}/</span>` : ""}<input class="up-name-input" data-up-name="${n}" value="${esc(i.file.name)}" aria-label="File name for ${esc(i.file.name)}" maxlength="200"></span>
+      <span class="up-size">${fmtSize(i.file.size)}</span><div class="bar-track"><div class="bar-fill" style="width:0"></div></div></div>`).join("")}
       ${ok.length > 200 ? `<div class="muted small">…and ${ok.length - 200} more</div>` : ""}</div>
     <div class="row-actions"><button class="btn btn-primary" id="up-start" ${ok.length ? "" : "disabled"}>${icon("upload")}Start upload</button><button class="btn" data-up-cancel>Cancel</button></div>`);
   $("[data-up-cancel]").addEventListener("click", () => $("#info-dialog").close());
@@ -1631,7 +1965,8 @@ function startUpload(items, folder) {
     e.target.disabled = true;
     e.target.textContent = "Uploading…";
     $("[data-up-cancel]").hidden = true;
-    const visibility = $("#up-vis").value, category = $("#up-cat").value;
+    const visibility = $("#up-vis").value, category = $("#up-cat").value, released = $("#up-date").value;
+    $$("[data-up-name]").forEach((el) => (el.disabled = true));
     const folderIds = new Map([["", folder?.id || null]]);
     const ensureFolder = async (path) => {
       if (folderIds.has(path)) return folderIds.get(path);
@@ -1648,7 +1983,8 @@ function startUpload(items, folder) {
       const row = $(`#up-${n}`);
       try {
         const parentId = await ensureFolder(item.path);
-        await uploadOne(item.file, { parentId, visibility, category }, (p) => row && (row.querySelector(".bar-fill").style.width = `${p * 100}%`));
+        const title = (document.querySelector(`[data-up-name="${n}"]`)?.value || "").trim() || item.file.name;
+        await uploadOne(item.file, { parentId, visibility, category, title, released }, (p) => row && (row.querySelector(".bar-fill").style.width = `${p * 100}%`));
         row?.classList.add("ok");
         done++;
       } catch (err) {
@@ -1664,8 +2000,10 @@ function startUpload(items, folder) {
   });
 }
 
-function uploadOne(file, { parentId, visibility, category }, onProgress) {
+function uploadOne(file, { parentId, visibility, category, title, released }, onProgress) {
   const qs = new URLSearchParams({ name: file.name, visibility });
+  if (title && title !== file.name) qs.set("title", title);
+  if (released) qs.set("doc_date", released);
   if (parentId) qs.set("parent_id", parentId);
   if (category) qs.set("category", category);
   return new Promise((resolve, reject) => {
@@ -1710,12 +2048,16 @@ $("#viewer").addEventListener("close", () => ($("#viewer-body").innerHTML = ""))
 function renameDoc(d) {
   const ext = extOf(d.file_name);
   openForm({
-    title: d.is_folder ? "Rename folder" : "Rename file",
+    title: d.is_folder ? "Rename folder" : "Edit file name & release date",
     fields: [{ key: "title", label: d.is_folder ? "Folder name" : "File name", required: true, full: true,
-      hint: !d.is_folder && ext ? `The .${ext} extension is kept when the file is downloaded.` : "" }],
-    values: { id: d.id, title: d.title },
-    saveLabel: "Rename",
-    onSave: async (data) => { await api(`documents/${d.id}`, { method: "PUT", body: { title: data.title } }); toast("Renamed"); },
+      hint: !d.is_folder && ext ? `The .${ext} extension is kept when the file is downloaded.` : "" },
+      ...(d.is_folder ? [] : [{ key: "doc_date", label: "Release date", type: "date", hint: "Date the document was issued or released." }])],
+    values: { id: d.id, title: d.title, doc_date: d.doc_date },
+    saveLabel: "Save",
+    onSave: async (data) => {
+      await api(`documents/${d.id}`, { method: "PUT", body: d.is_folder ? { title: data.title } : { title: data.title, doc_date: data.doc_date } });
+      toast("Saved");
+    },
   });
 }
 
@@ -1729,7 +2071,7 @@ async function editDocDetails(d) {
       { key: "visibility", label: "Who can see it", type: "select", options: ["Admin only", "All members"], hint: d.is_folder ? "Applies to everything inside this folder." : "" },
       { key: "category", label: "Category", type: "select", options: DOC_CATEGORIES },
       { key: "parent_id", label: "Folder", type: "docfolder", options: folders },
-      { key: "doc_date", label: "Document date", type: "date" },
+      { key: "doc_date", label: "Release date", type: "date" },
       { key: "member_id", label: "Related member", type: "member" },
       { key: "notes", label: "Notes", type: "textarea", full: true },
     ],

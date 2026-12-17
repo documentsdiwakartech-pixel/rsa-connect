@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS expenses (
   amount        REAL NOT NULL DEFAULT 0,
   status        TEXT DEFAULT 'Pending',      -- Pending | Approved | Rejected
   approved_by   TEXT,
+  checked_by     TEXT,
+  verified_by    TEXT,
   notes         TEXT,
   created_at    TEXT DEFAULT (datetime('now')),
   updated_at    TEXT DEFAULT (datetime('now'))
@@ -247,4 +249,52 @@ CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT,
   updated_at TEXT DEFAULT (datetime('now'))
+);
+
+-- Bills and supporting documents for expenses (files in R2 under expense-files/).
+-- Department Review: departments (the 8 RSA roles are added on first use) and daily reports.
+CREATE TABLE IF NOT EXISTS expense_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  expense_id INTEGER NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+  file_name TEXT NOT NULL,
+  mime_type TEXT,
+  size_bytes INTEGER, r2_key TEXT NOT NULL,
+  uploaded_by TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_expense_files_expense ON expense_files(expense_id
+);
+
+CREATE TABLE IF NOT EXISTS review_departments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  head TEXT,
+  color TEXT,
+  items TEXT,
+  sort_order INTEGER DEFAULT 0,
+  active TEXT DEFAULT 'Yes',
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS review_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  department_id INTEGER NOT NULL REFERENCES review_departments(id) ON DELETE CASCADE,
+  report_date TEXT NOT NULL,
+  status TEXT DEFAULT 'Draft',
+  health TEXT,
+  items TEXT,
+  remarks TEXT,
+  open_issues TEXT,
+  filed_by TEXT,
+  submitted_at TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_review_reports_day ON review_reports(department_id, report_date
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_reports_date ON review_reports(report_date
 );

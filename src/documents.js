@@ -8,11 +8,11 @@
 //   PUT    /api/documents/:id             rename / edit / move       (admin)  JSON
 //   DELETE /api/documents/:id             delete file or folder tree (admin)
 
-const MAX_BYTES = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
+export const MAX_BYTES = 95 * 1024 * 1024; // Workers accept request bodies up to 100 MB
 const SHARED = "All members";
 
 // Only these types are shown inside the browser; everything else downloads.
-const TYPES = {
+export const TYPES = {
   pdf: "application/pdf",
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
   txt: "text/plain; charset=utf-8", csv: "text/plain; charset=utf-8",
@@ -25,10 +25,10 @@ const TYPES = {
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   zip: "application/zip",
 };
-const INLINE = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "csv", "mp4", "webm", "mp3", "wav", "m4a"]);
+export const INLINE = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "csv", "mp4", "webm", "mp3", "wav", "m4a"]);
 
-const extOf = (name) => (String(name || "").match(/\.([a-z0-9]{1,8})$/i) || [])[1]?.toLowerCase() || "";
-const cleanName = (s) => String(s || "").replace(/[\u0000-\u001f\\/]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+export const extOf = (name) => (String(name || "").match(/\.([a-z0-9]{1,8})$/i) || [])[1]?.toLowerCase() || "";
+export const cleanName = (s) => String(s || "").replace(/[\u0000-\u001f\\/]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
 
 const FIELDS = "id, title, category, visibility, member_id, doc_date, notes, parent_id, is_folder, file_name, mime_type, size_bytes, url, uploaded_by, created_at, updated_at";
 
@@ -137,6 +137,9 @@ async function upload(request, env, user, HttpError) {
   if (!env.FILES) throw new HttpError(500, "File storage (R2 bucket) isn't connected yet. See the README: “Set up file storage”.");
   const url = new URL(request.url);
   const fileName = cleanName(url.searchParams.get("name")) || "file";
+  // Optional display name chosen before upload; the original name keeps the file type.
+  const title = cleanName(url.searchParams.get("title")) || fileName;
+  const released = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("doc_date") || "") ? url.searchParams.get("doc_date") : null;
   const size = Number(request.headers.get("content-length") || 0);
   if (!size) throw new HttpError(400, "The file is empty.");
   if (size > MAX_BYTES) throw new HttpError(413, "Files can be up to 95 MB each.");
@@ -152,8 +155,8 @@ async function upload(request, env, user, HttpError) {
   try {
     return await db
       .prepare(`INSERT INTO documents (title, file_name, mime_type, size_bytes, r2_key, parent_id, visibility, category, doc_date, uploaded_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, date('now'), ?) RETURNING ${FIELDS}`)
-      .bind(fileName, fileName, mime, size, key, parent?.id ?? null, visibility, url.searchParams.get("category") || null, user.name || user.email)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${FIELDS}`)
+      .bind(title, fileName, mime, size, key, parent?.id ?? null, visibility, url.searchParams.get("category") || null, released, user.name || user.email)
       .first();
   } catch (err) {
     await env.FILES.delete(key);
@@ -171,9 +174,14 @@ async function serveFile(db, env, id, admin, url, HttpError) {
   const obj = await env.FILES.get(row.r2_key);
   if (!obj) throw new HttpError(404, "The file is missing from storage.");
 
-  // Download name: the (possibly renamed) title, keeping the original extension.
-  const ext = extOf(doc.file_name);
-  let name = doc.title || doc.file_name || "file";
+  return fileResponse(obj, doc.title, doc.file_name, url);
+}
+
+// Streams an R2 object safely: only known-safe types open in the browser,
+// everything else downloads. Download name = title + the original extension.
+export function fileResponse(obj, title, fileName, url) {
+  const ext = extOf(fileName);
+  let name = title || fileName || "file";
   if (ext && extOf(name) !== ext) name += "." + ext;
   const inline = !url.searchParams.get("download") && INLINE.has(ext);
   const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
