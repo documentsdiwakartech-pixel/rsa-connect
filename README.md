@@ -82,6 +82,10 @@ Send codes from the CSV, or open a member → **Member login → Create login / 
 
 ---
 
+## Rename menu sections
+
+Admins can click **Edit section names** at the bottom of the menu to rename any section (for example "Members" to "Member Companies"). Leave a box empty to go back to the default name. The new names are saved in the database (`app_settings`) and everyone sees them.
+
 ## BRE 26 (event)
 
 Admin only. **BRE 26** in the menu has tabs:

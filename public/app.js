@@ -304,7 +304,9 @@ const MODULES = {
 };
 
 /* =========================================================== state */
-const state = { user: null, counts: {}, members: [], membersLoaded: false, rows: {}, ui: {} };
+const state = { user: null, counts: {}, members: [], membersLoaded: false, rows: {}, ui: {}, labels: {} };
+// Section name: the admin's custom name if one is set, otherwise the default.
+const lbl = (key, def) => state.labels[key] || def;
 const isAdmin = () => state.user?.role === "admin";
 const memberName = (id) => state.members.find((m) => m.id === Number(id))?.name || "";
 
@@ -383,7 +385,7 @@ async function startSession(user) {
   $("#user-role").textContent = isAdmin() ? "Super Admin" : "Member";
   $("#user-avatar").textContent = initials(user.name || user.email);
   $("#menu-my").hidden = isAdmin() || !user.member_id;
-  await Promise.all([refreshCounts(), loadMembers().catch(() => {})]);
+  await Promise.all([refreshCounts(), loadMembers().catch(() => {}), loadLabels()]);
   if (!isAdmin() && user.member_id) {
     const mine = state.members.find((m) => m.id === user.member_id);
     if (mine) $("#user-role").textContent = "Member · " + mine.name;
@@ -392,6 +394,34 @@ async function startSession(user) {
 }
 
 /* =========================================================== navigation */
+async function loadLabels() {
+  try { state.labels = await api("labels"); } catch { state.labels = {}; }
+}
+
+// Default section names, in menu order. "my" is the member-only "My membership" page.
+const SECTION_NAMES = [
+  ["dashboard", "Dashboard"], ["members", "Members"], ["pipeline", "Pipeline"], ["revenue", "Revenue"],
+  ["expenses", "Expenses"], ["documents", "Documents"], ["employees", "Employees"], ["bre26", "BRE 26"],
+  ["admin_group", "Administration (heading)"], ["access", "Logins & access"], ["import", "Import members"],
+  ["my", "My membership (members only)"],
+];
+
+function editSectionNames() {
+  openForm({
+    title: "Edit section names",
+    fields: SECTION_NAMES.map(([key, def]) => ({
+      key, label: def, placeholder: def.replace(/ \(.*\)$/, ""),
+    })),
+    values: { id: 1, ...state.labels },
+    saveLabel: "Save names",
+    onSave: async (data) => {
+      state.labels = await api("labels", { method: "PUT", body: { labels: data } });
+      toast("Section names saved");
+    },
+  });
+  $("#form-fields").insertAdjacentHTML("afterbegin", `<p class="muted small full" style="margin:0">Type a new name for any section. Leave a box empty to keep the default name. Everyone sees the new names.</p>`);
+}
+
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   return { page: parts[0] || "dashboard", id: parts[1] ? Number(parts[1]) : null, sub: parts[1] || null };
@@ -401,25 +431,25 @@ function navItems() {
   const c = state.counts;
   if (isAdmin()) {
     return [
-      ["dashboard", "Dashboard", "grid"],
-      ["members", "Members", "users", c.members],
-      ["pipeline", "Pipeline", "trend", c.pipeline],
-      ["revenue", "Revenue", "rupee", c.revenue],
-      ["expenses", "Expenses", "receipt", c.expenses],
-      ["documents", "Documents", "folder", c.documents],
-      ["employees", "Employees", "idcard", c.employees],
-      ["bre26", "BRE 26", "ticket", c.bre26],
-      ["-", "Administration"],
-      ["access", "Logins & access", "shield", c.users],
-      ["import", "Import members", "upload"],
+      ["dashboard", lbl("dashboard", "Dashboard"), "grid"],
+      ["members", lbl("members", "Members"), "users", c.members],
+      ["pipeline", lbl("pipeline", "Pipeline"), "trend", c.pipeline],
+      ["revenue", lbl("revenue", "Revenue"), "rupee", c.revenue],
+      ["expenses", lbl("expenses", "Expenses"), "receipt", c.expenses],
+      ["documents", lbl("documents", "Documents"), "folder", c.documents],
+      ["employees", lbl("employees", "Employees"), "idcard", c.employees],
+      ["bre26", lbl("bre26", "BRE 26"), "ticket", c.bre26],
+      ["-", lbl("admin_group", "Administration")],
+      ["access", lbl("access", "Logins & access"), "shield", c.users],
+      ["import", lbl("import", "Import members"), "upload"],
     ];
   }
   return [
-    ["dashboard", "Dashboard", "grid"],
-    ...(state.user?.member_id ? [["my", "My membership", "building"]] : []),
-    ["members", "Member directory", "users", c.members],
-    ...(state.user?.member_id ? [["pipeline", "My projects", "trend", c.pipeline]] : []),
-    ["documents", "Documents", "folder", c.documents],
+    ["dashboard", lbl("dashboard", "Dashboard"), "grid"],
+    ...(state.user?.member_id ? [["my", lbl("my", "My membership"), "building"]] : []),
+    ["members", lbl("members", "Member directory"), "users", c.members],
+    ...(state.user?.member_id ? [["pipeline", lbl("pipeline", "My projects"), "trend", c.pipeline]] : []),
+    ["documents", lbl("documents", "Documents"), "folder", c.documents],
   ];
 }
 
@@ -430,7 +460,8 @@ function renderNav() {
     const active = page === key || (key === "my" && page === "members" && parseRoute().id === state.user?.member_id && !isAdmin());
     return `<a href="#/${key === "dashboard" ? "" : key}" class="${active ? "active" : ""}" title="${esc(label)}">
       ${icon(ic)}<span class="lbl">${esc(label)}</span>${count === undefined ? "" : `<span class="count">${num(count, 0)}</span>`}</a>`;
-  }).join("");
+  }).join("") + (isAdmin() ? `<button type="button" class="nav-edit" id="edit-names" title="Edit section names">${icon("edit")}<span class="lbl">Edit section names</span></button>` : "");
+  $("#edit-names")?.addEventListener("click", editSectionNames);
 }
 
 function pageHead({ icon: ic, title, lede, actions = "" }) {
@@ -590,7 +621,7 @@ async function membersPage(view) {
   const ui = (state.ui.members ||= { status: admin ? "All" : "Active", area: "", q: "", limit: 100, sort: null });
   view.innerHTML = `
     ${pageHead({
-      icon: "users", title: admin ? "Members" : "Member directory",
+      icon: "users", title: esc(admin ? lbl("members", "Members") : lbl("members", "Member directory")),
       lede: admin ? "Every company registered with RSA. Click a member for full details and contact info." : "Active RSA members and the authorised person to contact at each.",
       actions: admin ? `<a class="btn" href="#/import">${icon("upload")}Import</a><button class="btn btn-primary" id="add-member">${icon("plus")}Add member</button>` : "",
     })}
@@ -860,7 +891,7 @@ async function modulePage(view, key) {
   const canAdd = admin || key === "pipeline";
   view.innerHTML = `
     ${pageHead({
-      icon: mod.icon, title: admin || key !== "pipeline" ? mod.label : "My projects",
+      icon: mod.icon, title: esc(admin || key !== "pipeline" ? lbl(key, mod.label) : lbl("pipeline", "My projects")),
       lede: (!admin && mod.memberLede) || mod.lede,
       actions: canAdd ? `<button class="btn btn-primary" id="add-btn">${icon("plus")}Add ${mod.singular}</button>` : "",
     })}
@@ -982,10 +1013,10 @@ async function brePage(view, tab) {
   if (!BRE_TABS.some(([k]) => k === tab)) tab = "overview";
   const [, label] = BRE_TABS.find(([k]) => k === tab);
   view.innerHTML = `
-    ${pageHead({ icon: "ticket", title: "BRE 26", lede: "Stalls, speakers, agenda, team and guests for BRE 2026." , actions: tab === "overview" ? "" : `<button class="btn" id="bre-print">${icon("printer")}Print</button>` })}
+    ${pageHead({ icon: "ticket", title: esc(lbl("bre26", "BRE 26")), lede: "Stalls, speakers, agenda, team and guests for BRE 2026." , actions: tab === "overview" ? "" : `<button class="btn" id="bre-print">${icon("printer")}Print</button>` })}
     <nav class="tabs bre-tabs" aria-label="BRE 26 sections">${BRE_TABS.map(([k, l, ic]) =>
       `<a href="#/bre26/${k}" class="${k === tab ? "active" : ""}" ${k === tab ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>
-    <div id="bre-body" data-print-title="BRE 26 · ${esc(label)}"><div class="muted">Loading…</div></div>`;
+    <div id="bre-body" data-print-title="${esc(lbl("bre26", "BRE 26"))} · ${esc(label)}"><div class="muted">Loading…</div></div>`;
   $("#bre-print")?.addEventListener("click", () => window.print());
   const body = $("#bre-body");
   if (tab === "overview") return breOverview(body);
@@ -1292,7 +1323,7 @@ async function afterChange() {
 async function accessPage(view) {
   const ui = (state.ui.access ||= { q: "", filter: "All" });
   view.innerHTML = `
-    ${pageHead({ icon: "shield", title: "Logins & access", lede: "Admins have full access. Members see the member directory, shared documents and their own company only.",
+    ${pageHead({ icon: "shield", title: esc(lbl("access", "Logins & access")), lede: "Admins have full access. Members see the member directory, shared documents and their own company only.",
       actions: `<button class="btn btn-primary" id="add-admin">${icon("plus")}Add admin</button>` })}
     <div class="toolbar">
       <div class="search-box">${icon("search")}<input class="search-input" id="u-search" type="search" placeholder="Search name, company, email…" value="${esc(ui.q)}"></div>
@@ -1346,7 +1377,7 @@ async function accessPage(view) {
 /* =========================================================== import */
 function importPage(view) {
   view.innerHTML = `
-    ${pageHead({ icon: "upload", title: "Import members", lede: "Upload the RSA members Excel sheet (.xlsx). Members are matched by registration number, so you can re-import an updated sheet at any time." })}
+    ${pageHead({ icon: "upload", title: esc(lbl("import", "Import members")), lede: "Upload the RSA members Excel sheet (.xlsx). Members are matched by registration number, so you can re-import an updated sheet at any time." })}
     <div class="layout">
       <div class="stack">
         <label class="drop" id="drop">
@@ -1492,7 +1523,7 @@ async function docsPage(view, folderId) {
 
   view.innerHTML = `
     ${pageHead({
-      icon: "folder", title: "Documents",
+      icon: "folder", title: esc(lbl("documents", "Documents")),
       lede: admin ? "Upload files and folders from your computer. Choose whether each is for admins only or shared with all members." : "Documents the RSA secretariat has shared with members.",
       actions: admin ? `<button class="btn" id="new-folder">${icon("folderPlus")}New folder</button>
         <button class="btn" id="up-folder">${icon("folder")}Upload folder</button>
@@ -1765,7 +1796,7 @@ gs.addEventListener("input", () => {
     try {
       const r = await api("search?q=" + encodeURIComponent(q));
       const box = $("#search-results");
-      const LABELS = { employees: "Employees", bre26: "BRE 26", documents: "Documents", pipeline: "Pipeline" };
+      const LABELS = { employees: lbl("employees", "Employees"), bre26: lbl("bre26", "BRE 26"), documents: lbl("documents", "Documents"), pipeline: lbl("pipeline", "Pipeline") };
       let html = "";
       if (r.members.length) {
         html += `<div class="grp">Members</div>` + r.members.map((m) => `<a href="#/members/${m.id}"><span><b>${esc(m.name)}</b><div class="sub">${esc([splitList(m.contact_person)[0], m.business_area].filter(Boolean).join(" · "))}</div></span><span class="sub">${esc(m.registration_no || splitList(m.mobile)[0] || "")}</span></a>`).join("");
@@ -1773,7 +1804,7 @@ gs.addEventListener("input", () => {
       const groups = {};
       r.other.forEach((o) => (groups[o.module] ||= []).push(o));
       for (const [mod, items] of Object.entries(groups)) {
-        html += `<div class="grp">${LABELS[mod]}</div>` + items.map((o) => `<a ${docLinkAttrs(o, mod)}><span><b>${esc(o.title)}</b></span><span class="sub">${esc(o.sub || "")}</span></a>`).join("");
+        html += `<div class="grp">${esc(LABELS[mod])}</div>` + items.map((o) => `<a ${docLinkAttrs(o, mod)}><span><b>${esc(o.title)}</b></span><span class="sub">${esc(o.sub || "")}</span></a>`).join("");
       }
       box.innerHTML = html || `<div class="none">No results for “${esc(q)}”.</div>`;
       box.hidden = false;

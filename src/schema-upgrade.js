@@ -34,5 +34,6 @@ async function upgrade(db) {
     .map(([name, type]) => db.prepare(`ALTER TABLE documents ADD COLUMN ${name} ${type}`));
   steps.push(db.prepare("CREATE INDEX IF NOT EXISTS idx_documents_parent ON documents(parent_id)"));
   for (const sql of BRE_SCHEMA) steps.push(db.prepare(sql));
+  steps.push(db.prepare("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT DEFAULT (datetime('now')))"));
   await db.batch(steps);
 }

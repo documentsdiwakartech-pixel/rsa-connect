@@ -581,6 +581,34 @@ async function crud(request, env, user, table, id) {
   throw new HttpError(405, "Method not allowed");
 }
 
+/* --------------------------------------------------- section names (menu) */
+
+// Admins can rename the menu sections. Stored as one JSON object; empty = default name.
+const LABEL_KEYS = ["dashboard", "my", "members", "pipeline", "revenue", "expenses", "documents", "employees", "bre26", "admin_group", "access", "import"];
+
+async function labelsRoute(request, env, user) {
+  const db = env.DB;
+  const read = async () => {
+    const row = await db.prepare("SELECT value FROM app_settings WHERE key = 'nav_labels'").first();
+    try { return JSON.parse(row?.value || "{}"); } catch { return {}; }
+  };
+  if (request.method === "GET") return json(await read());
+  if (request.method === "PUT") {
+    requireAdmin(user);
+    const b = await body(request);
+    const out = {};
+    for (const k of LABEL_KEYS) {
+      const v = String(b?.labels?.[k] ?? "").replace(/\s+/g, " ").trim();
+      if (v.length > 40) throw new HttpError(400, "Section names can be up to 40 characters.");
+      if (v) out[k] = v;
+    }
+    await db.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('nav_labels', ?, datetime('now'))
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(JSON.stringify(out)).run();
+    return json(out);
+  }
+  throw new HttpError(405, "Method not allowed");
+}
+
 /* ------------------------------------------------------------------ router */
 
 export async function onRequest({ request, env, params, data }) {
@@ -596,6 +624,7 @@ export async function onRequest({ request, env, params, data }) {
       if (b === "password" && method === "POST") return await changePassword(request, env, user);
       throw new HttpError(404, "Not found");
     }
+    if (a === "labels" && !b) return await labelsRoute(request, env, user);
     if (a === "stats" && method === "GET") return json(await stats(env.DB, user));
     if (a === "counts" && method === "GET") return json(await counts(env.DB, user));
     if (a === "search" && method === "GET") return json(await search(env.DB, user, new URL(request.url).searchParams.get("q")));

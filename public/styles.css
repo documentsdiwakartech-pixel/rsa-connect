@@ -408,3 +408,10 @@ td.nowrap { white-space: nowrap; }
   .person .photo .ph { border-color: #999; color: #666; }
   .person .photo .ph span { visibility: hidden; }
 }
+
+/* Edit section names */
+.nav-edit { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 10px; padding: 9px 12px; border: 1px dashed var(--line); border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.nav-edit .i { width: 16px; height: 16px; }
+.nav-edit:hover { color: var(--orange-600); border-color: var(--orange-400); background: var(--orange-50); }
+.shell.collapsed .nav-edit .lbl { display: none; }
+#form-fields > p.full { grid-column: 1 / -1; }

@@ -241,3 +241,10 @@ CREATE TABLE IF NOT EXISTS bre_guests (
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
+
+-- App settings, e.g. the admin's custom menu section names (key 'nav_labels', JSON).
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at TEXT DEFAULT (datetime('now'))
+);
