@@ -1218,26 +1218,111 @@ async function breStalls(body) {
   drawModule(key);
 }
 
+// Speakers text -> [{ name, role }]. Handles one-per-line, "1. … 2. …" numbering, and
+// comma-separated "Name Designation Company, Name Designation Company" lists.
+const HONORIFIC = /^(mr|mrs|ms|dr|shri|smt|prof|sh|er|capt|col|hon'?ble)\.?$/i;
+const ROLE_WORDS = new Set(("Chairman Chairperson Chair Managing Director Directors CEO CFO COO CTO CMD MD Chief Head Founder Co-Founder Cofounder President " +
+  "Vice Senior Sr Manager Lead Partner Advocate Advocate-on-Record Secretary Officer Programme Program Regional In-charge Incharge Additional Joint " +
+  "Principal General Executive Commissioner Engineer Consultant Member IAS IPS IRS IFS Deputy Assistant VP AVP SVP EVP Country Professor Energy " +
+  "Sustainability ESG Strategy Business Founding Proprietor Owner Trustee Advisor Adviser Analyst Associate Collector Superintendent Minister MLA MP").split(" "));
+const ORG = /\b(Ltd|Limited|Pvt|Inc|LLP|LLC|Group|Corporation|Corp|Nigam|Association|Services|Cell|Department|Dept|Ministry|Govt|Government|Council|Board|Authority|Institute|University|Industries|Foundation|Bank|Society|Federation|Chamber|Agency|Commission|Court)\b/i;
+const words = (s) => s.split(/\s+/).filter(Boolean);
+const isRole = (w) => ROLE_WORDS.has(w.replace(/[,.:;()–-]+$/, "").replace(/^[(]+/, ""));
+const roleAt = (ws, from = 0) => ws.findIndex((w, i) => i >= from && isRole(w));
+
+function splitPerson(text) {
+  const t = text.replace(/^\s*\d{1,2}[.)]\s*/, "").replace(/\s+/g, " ").trim().replace(/[,;]$/, "");
+  if (!t) return null;
+  const comma = t.indexOf(",");
+  const ws = words(comma > 0 ? t.slice(0, comma) : t);
+  const start = HONORIFIC.test(ws[0] || "") ? 2 : 1;
+  const k = roleAt(ws, start);
+  if (k > 3 + (start - 1) || (k < 0 && comma < 0 && ws.length > 3 + (start - 1))) {
+    const n = start + 1; // a name longer than this is really a name followed by the company
+    return { name: ws.slice(0, n).join(" "), role: t.slice(t.indexOf(ws[n], ws.slice(0, n).join(" ").length)).trim() };
+  }
+  if (k > 0) {
+    const name = ws.slice(0, k).join(" ");
+    return { name, role: t.slice(t.indexOf(ws[k], name.length)).replace(/^[,\s–-]+/, "") };
+  }
+  if (comma > 0) return { name: t.slice(0, comma).trim(), role: t.slice(comma + 1).trim() };
+  return { name: t, role: "" };
+}
+
+function parsePeople(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  let parts;
+  if (/\n/.test(s)) parts = s.split(/\s*\n+\s*/);
+  else if (/(^|\s)1[.)]\s*\S/.test(s) && /\s2[.)]\s*\S/.test(s)) parts = s.split(/(?:^|\s)(?=\d{1,2}[.)]\s*[A-Z])/);
+  else {
+    // Commas separate people, but also a person's name, title and company. A piece starts a
+    // new person when it opens with a name: an honorific, or two+ words before a role word.
+    parts = [];
+    let prevNameOnly = false;
+    for (const piece of s.split(/\s*[,;]\s*/).filter(Boolean)) {
+      const ws = words(piece);
+      const k = roleAt(ws);
+      const merge = parts.length && !HONORIFIC.test(ws[0]) && k < 2
+        && (k === 0 || k === 1 || ORG.test(piece) || /^[A-Z0-9&.-]{2,8}$/.test(piece) || prevNameOnly);
+      if (merge) parts[parts.length - 1] += ", " + piece;
+      else parts.push(piece);
+      prevNameOnly = !merge && k < 0 && ws.length <= 4;
+    }
+  }
+  return parts.map(splitPerson).filter(Boolean);
+}
+
+const SPEAKERS_SHOWN = 6; // longer lists (over 8) show the first 6 and a "Show all" link
+function agendaSlot(r, venue) {
+  const time = (t) => (t ? fmtTime(t) : "");
+  let title = String(r.title || "").trim();
+  let people = parsePeople(r.speakers);
+  // A long list of names typed into the topic box: show it as speakers and flag the missing topic.
+  let noTopic = false;
+  if (!people.length && title.length > 90) {
+    const guess = parsePeople(title);
+    if (guess.length >= 3 && guess.filter((p) => p.role).length >= 2) { people = guess; noTopic = true; }
+  }
+  const fold = people.length > SPEAKERS_SHOWN + 2;
+  const person = (p, i) => `<li class="${fold && i >= SPEAKERS_SHOWN ? "more" : ""}"><span class="pn">${esc(p.name)}</span>${p.role ? `<span class="pr">${esc(p.role)}</span>` : ""}</li>`;
+  const label = venue === "Panel discussion" ? "Panelists" : "Speakers";
+  return `<div class="slot" role="button" tabindex="0" data-session="${r.id}">
+    <div class="slot-time">${r.start_time ? `<span class="t1">${time(r.start_time)}</span>${r.end_time ? `<span class="t2">to ${time(r.end_time)}</span>` : ""}` : '<span class="t2">Time TBD</span>'}</div>
+    <div class="slot-body">
+      ${noTopic ? '<h4 class="slot-title missing">Topic not added yet <span>(the names were typed in the topic box; edit to fix)</span></h4>' : `<h4 class="slot-title">${esc(title)}</h4>`}
+      ${r.moderator ? `<div class="slot-mod"><span class="tag">${venue === "Panel discussion" ? "Moderator" : "In charge"}</span>${esc(r.moderator)}</div>` : ""}
+      ${people.length ? `<div class="slot-people ${fold ? "collapsed" : ""}">
+        <div class="tag">${label} · ${people.length}</div>
+        <ol>${people.map(person).join("")}</ol>
+        ${fold ? `<button type="button" class="link-btn" data-more>Show all ${people.length}</button>` : ""}</div>` : ""}
+      ${r.notes ? `<p class="slot-notes">${esc(r.notes)}</p>` : ""}
+    </div></div>`;
+}
+
 async function breAgenda(body, venue) {
   const sessions = (await api("bre_sessions")).filter((r) => r.venue === venue);
   if (!body.isConnected) return;
-  const time = (t) => (t ? fmtTime(t) : "");
   body.innerHTML = `<div class="agenda">${BRE_DAYS.map((day) => {
     const rows = sessions.filter((r) => r.day === day);
     return `<section class="card agenda-day">
-      <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "item" : "items"}</span>
+      <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}</span>
         ${can("bre26", "create") ? `<button class="btn btn-sm no-print" data-add-day="${day}">${icon("plus")}Add</button>` : ""}</header>
-      ${rows.length ? rows.map((r) => `<button type="button" class="slot" data-session="${r.id}">
-          <span class="slot-time">${r.start_time ? `${time(r.start_time)}${r.end_time ? `<br><span class="muted">${time(r.end_time)}</span>` : ""}` : '<span class="muted">Time TBD</span>'}</span>
-          <span class="slot-body"><b>${esc(r.title)}</b>
-            ${r.moderator ? `<span class="small">${venue === "Panel discussion" ? "Moderator" : "In charge"}: ${esc(r.moderator)}</span>` : ""}
-            ${r.speakers ? `<span class="small muted">${esc(String(r.speakers).split(/\s*[\n,;]\s*/).filter(Boolean).join(", "))}</span>` : ""}
-            ${r.notes ? `<span class="small muted">${esc(r.notes)}</span>` : ""}</span>
-        </button>`).join("") : `<div class="empty small">Nothing planned yet.</div>`}
+      ${rows.length ? rows.map((r) => agendaSlot(r, venue)).join("") : `<div class="empty small">Nothing planned yet.</div>`}
     </section>`;
   }).join("")}</div>`;
   $$("[data-add-day]").forEach((b) => b.addEventListener("click", () => openModuleForm("bre_sessions", null, { venue, day: b.dataset.addDay })));
-  $$("[data-session]").forEach((b) => b.addEventListener("click", () => openModuleForm("bre_sessions", sessions.find((r) => r.id === Number(b.dataset.session)))));
+  $$("[data-more]", body).forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const box = b.closest(".slot-people");
+    const open = box.classList.toggle("collapsed");
+    b.textContent = open ? `Show all ${box.querySelectorAll("li").length}` : "Show fewer";
+  }));
+  $$("[data-session]", body).forEach((el) => {
+    const open = () => openModuleForm("bre_sessions", sessions.find((r) => r.id === Number(el.dataset.session)));
+    el.addEventListener("click", open);
+    el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(); } });
+  });
 }
 
 function fmtTime(t) {
