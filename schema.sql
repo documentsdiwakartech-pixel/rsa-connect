@@ -330,3 +330,23 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id);
+
+
+-- Approvals (multi-level). The app adds these automatically too.
+CREATE TABLE IF NOT EXISTS approval_workflows (type TEXT PRIMARY KEY, levels TEXT NOT NULL DEFAULT '[]', updated_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS approval_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, type TEXT NOT NULL, description TEXT,
+    amount REAL, priority TEXT DEFAULT 'Normal', department TEXT, needed_by TEXT,
+    requester_id INTEGER REFERENCES users(id) ON DELETE SET NULL, requester_name TEXT,
+    status TEXT NOT NULL DEFAULT 'Draft', levels TEXT NOT NULL DEFAULT '[]', current_level INTEGER NOT NULL DEFAULT 0,
+    submitted_at TEXT, decided_at TEXT, deleted_at TEXT,
+    created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS idx_approval_requests_status ON approval_requests(status);
+CREATE TABLE IF NOT EXISTS approval_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL REFERENCES approval_requests(id) ON DELETE CASCADE,
+    level INTEGER, action TEXT NOT NULL, user_id INTEGER, user_name TEXT, comment TEXT, created_at TEXT DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS idx_approval_actions_request ON approval_actions(request_id);
+CREATE TABLE IF NOT EXISTS approval_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL REFERENCES approval_requests(id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL, mime_type TEXT, size_bytes INTEGER, r2_key TEXT NOT NULL, uploaded_by TEXT, created_at TEXT DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS idx_approval_files_request ON approval_files(request_id);

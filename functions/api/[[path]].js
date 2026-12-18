@@ -9,6 +9,7 @@ import { documentsRoute, listVisible } from "../../src/documents.js";
 import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
 import { expenseFilesRoute, deleteExpenseFiles } from "../../src/expense-files.js";
 import { reviewRoute } from "../../src/review.js";
+import { approvalsRoute, approvalFilesRoute } from "../../src/approvals.js";
 import { PERMISSION_MODULES, ACTIONS, DEFAULT_STAFF_PASSWORD, can, cleanPermissions, permissionsFor } from "../../src/access.js";
 import { sendMail, mailConfigured } from "../../src/mailer.js";
 
@@ -398,6 +399,16 @@ function memberSelfView(m) {
   return only(m, [...MEMBER_PUBLIC_FIELDS, "registration_no", "gst_number", "fee_amount", "fee_received_on", "valid_till", "fee_status"]);
 }
 
+// Requests waiting for this login's approval (nav badge).
+async function myApprovalCount(db, user) {
+  const rows = (await db.prepare("SELECT levels, current_level FROM approval_requests WHERE status = 'Pending' AND deleted_at IS NULL").all()).results;
+  const roles = new Set((await db.prepare("SELECT role_id FROM user_roles WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.role_id));
+  return rows.filter((r) => {
+    let l; try { l = JSON.parse(r.levels)[r.current_level]; } catch {}
+    return l && ((l.approver_type === "admin" && isAdmin(user)) || (l.approver_type === "user" && l.approver_id === user.id) || (l.approver_type === "role" && roles.has(l.approver_id)));
+  }).length;
+}
+
 async function counts(db, user) {
   if (isStaff(user)) {
     const names = ["members", "revenue", "expenses", "employees"].filter((t) => can(user, t));
@@ -407,6 +418,7 @@ async function counts(db, user) {
     // Nav badge for BRE 26: stalls booked.
     if (can(user, "bre26")) out.bre26 = (await db.prepare("SELECT COUNT(*) AS n FROM bre_stalls WHERE status = 'Booked'").first().catch(() => null))?.n ?? 0;
     if (isAdmin(user)) out.users = (await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role IN ('admin', 'staff')").first()).n;
+    if (can(user, "approvals")) out.approvals = await myApprovalCount(db, user).catch(() => 0);
     return out;
   }
   const m = await db.prepare("SELECT COUNT(*) AS n FROM members WHERE status = 'Active'").first();
@@ -816,7 +828,7 @@ async function crud(request, env, user, table, id) {
 /* --------------------------------------------------- section names (menu) */
 
 // Admins can rename the menu sections. Stored as one JSON object; empty = default name.
-const LABEL_KEYS = ["dashboard", "my", "members", "revenue", "expenses", "documents", "employees", "review", "bre26", "profile", "admin_group", "access", "roles", "import"];
+const LABEL_KEYS = ["dashboard", "my", "members", "revenue", "expenses", "approvals", "documents", "employees", "review", "bre26", "profile", "admin_group", "access", "roles", "import"];
 
 async function labelsRoute(request, env, user) {
   const db = env.DB;
@@ -843,7 +855,7 @@ async function labelsRoute(request, env, user) {
 
 /* ------------------------------------------------------------------ router */
 
-export async function onRequest({ request, env, params, data }) {
+export async function onRequest({ request, env, params, data, waitUntil }) {
   const [a, b, c, ...rest] = params.path || [];
   const method = request.method;
   const user = data.user;
@@ -873,6 +885,15 @@ export async function onRequest({ request, env, params, data }) {
     if (a === "expense-files") {
       need(user, "expenses", method === "GET" ? "view" : "edit");
       return await expenseFilesRoute({ request, env, user, expenseId: b, fileId: c, json, HttpError });
+    }
+    if (a === "approvals") {
+      if (isStaff(user)) need(user, "approvals", "view");
+      return await approvalsRoute({ request, env, user, id: b, action: c, json, HttpError, isAdmin, sendMail, mailConfigured,
+        can: (act) => isAdmin(user) || can(user, "approvals", act), waitUntil: waitUntil || ((p) => p.catch(() => {})) });
+    }
+    if (a === "approval-files") {
+      if (isStaff(user)) need(user, "approvals", "view");
+      return await approvalFilesRoute({ request, env, user, rid: b, fid: c, json, HttpError, isAdmin, seeAll: isAdmin(user) || can(user, "approvals", "edit") });
     }
     if (a === "review") {
       if (method === "PUT" && !can(user, "review", "edit")) need(user, "review", "create");

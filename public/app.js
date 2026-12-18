@@ -467,7 +467,7 @@ async function loadLabels() {
 // Default section names, in menu order. "my" is the member-only "My membership" page.
 const SECTION_NAMES = [
   ["dashboard", "Dashboard"], ["members", "Members"], ["revenue", "Revenue"],
-  ["expenses", "Approval/Expenses"], ["documents", "Documents"], ["employees", "Employees"], ["review", "Department Review"], ["bre26", "BRE 26"],
+  ["expenses", "Approval/Expenses"], ["approvals", "Approvals"], ["documents", "Documents"], ["employees", "Employees"], ["review", "Department Review"], ["bre26", "BRE 26"],
   ["profile", "My profile"],
   ["admin_group", "Administration (heading)"], ["access", "Users & access"], ["roles", "Role management"], ["import", "Import members"],
   ["my", "My membership (members only)"],
@@ -502,6 +502,7 @@ function navItems() {
       ["members", lbl("members", "Members"), "users", c.members],
       ["revenue", lbl("revenue", "Revenue"), "rupee", c.revenue],
       ["expenses", lbl("expenses", "Approval/Expenses"), "receipt", c.expenses],
+      ["approvals", lbl("approvals", "Approvals"), "check", c.approvals || undefined],
       ["documents", lbl("documents", "Documents"), "folder", c.documents],
       ["employees", lbl("employees", "Employees"), "idcard", c.employees],
       ["review", lbl("review", "Department Review"), "clipboard"],
@@ -566,6 +567,7 @@ async function render() {
     if (page === "documents" && (can("documents") || !isStaff())) return await docsPage(view, id);
     if (page === "bre26" && can("bre26")) return await brePage(view, sub);
     if (page === "review" && can("review")) return await reviewPage(view, sub);
+    if (page === "approvals" && isStaff() && can("approvals")) return await approvalsPage(view, id);
     if (MODULES[page] && !page.startsWith("bre") && page !== "review_departments" && can(page)) return await modulePage(view, page);
     view.innerHTML = `<div class="empty">This page doesn't exist or isn't available to your account. <a href="#/">Go to the dashboard</a>.</div>`;
   } catch (e) {
@@ -655,7 +657,7 @@ async function adminDashboard(view) {
 
 // Shortcuts to the sections this login can open.
 function quickLinks() {
-  const links = [["documents", "Documents", "folder"], ["expenses", "Approval/Expenses", "receipt"], ["bre26", "BRE 26", "ticket"], ["review", "Department Review", "clipboard"]]
+  const links = [["approvals", "Approvals", "check"], ["documents", "Documents", "folder"], ["expenses", "Approval/Expenses", "receipt"], ["bre26", "BRE 26", "ticket"], ["review", "Department Review", "clipboard"]]
     .filter(([k]) => can(k));
   if (!links.length) return "";
   return `<div class="card"><div class="card-head"><div><h3>Quick links</h3></div></div>
@@ -1679,6 +1681,424 @@ async function afterChange() {
   state.membersLoaded = false;
   await Promise.all([refreshCounts(), loadMembers().catch(() => {})]);
   render();
+}
+
+/* =========================================================== approvals (multi-level) */
+const APR_STATUS_PILL = { Draft: "gray", Pending: "amber", Approved: "green", Rejected: "red", Returned: "blue", Withdrawn: "gray" };
+const PRIORITY_PILL = { Urgent: "red", High: "amber", Normal: "gray", Low: "gray" };
+const aprStatus = (r) => (r.deleted_at ? '<span class="pill gray">In Trash</span>' : `<span class="pill ${APR_STATUS_PILL[r.status] || ""}">${esc(r.status)}</span>`);
+const aprPriority = (p) => `<span class="pill ${PRIORITY_PILL[p] || "gray"}">${esc(p || "Normal")}</span>`;
+const aprDay = (r) => String(r.submitted_at || r.created_at || "").slice(0, 10);
+const APR_EMPTY_UI = { status: "", type: "", priority: "", department: "", requester: "", approver: "", from: "", to: "" };
+
+function aprDialog(html, wide = false) {
+  let d = $("#appr-dialog");
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "appr-dialog";
+    document.body.append(d);
+    d.addEventListener("click", (e) => { if (e.target.closest("[data-x]")) d.close(); });
+  }
+  d.className = "dialog appr-dialog" + (wide ? " wide" : "");
+  d.innerHTML = html;
+  if (!d.open) d.showModal();
+  return d;
+}
+
+async function approvalsPage(view, openId) {
+  const ui = (state.ui.approvals ||= { tab: "all", q: "", ...APR_EMPTY_UI });
+  view.innerHTML = '<div class="muted">Loading…</div>';
+  const data = await api("approvals");
+  if (!view.isConnected) return;
+  state.appr = data;
+  const live = data.requests.filter((r) => !r.deleted_at);
+  const trash = data.requests.filter((r) => r.deleted_at);
+  const mineToAct = live.filter((r) => r.mine_to_act);
+  const n = (f) => live.filter(f).length;
+  const people = [...new Set(data.requests.map((r) => r.requester_name).filter(Boolean))].sort();
+  const approvers = [...new Set(data.requests.map((r) => r.current_approver).filter(Boolean))].sort();
+  const sel = (key, label, opts) => `<select class="filter" data-f="${key}" aria-label="${label}"><option value="">${label}</option>${opts.map((o) => `<option ${ui[key] === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  const tab = (k, l, c) => `<a href="#/approvals" data-tab="${k}" class="${ui.tab === k ? "active" : ""}">${esc(l)}${c === undefined ? "" : ` <span class="tab-count">${c}</span>`}</a>`;
+  view.innerHTML = `
+    ${pageHead({ icon: "check", title: esc(lbl("approvals", "Approvals")), lede: "Purchase, payment, travel, leave and other requests, approved level by level.",
+      actions: `${isAdmin() ? `<button class="btn" id="apr-flow">${icon("key")}Workflow settings</button>` : ""}
+        ${can("approvals", "export") ? `<button class="btn" id="apr-export">${icon("download")}Export</button>` : ""}
+        ${can("approvals", "create") ? `<button class="btn btn-primary" id="apr-new">${icon("plus")}New request</button>` : ""}
+        ${can("documents") ? `<a class="btn" href="#/documents">${icon("folder")}Documents</a>` : ""}` })}
+    <div class="stats apr-stats">
+      ${stat("clipboard", "Total requests", num(live.length, 0))}
+      ${stat("clock", "Pending", num(n((r) => r.status === "Pending"), 0))}
+      ${stat("user", "My approvals", num(mineToAct.length, 0), mineToAct.length ? "Waiting for you" : "Nothing waiting", mineToAct.length ? "hl" : "")}
+      ${stat("check", "Approved", num(n((r) => r.status === "Approved"), 0))}
+      ${stat("x", "Rejected", num(n((r) => r.status === "Rejected"), 0))}
+      ${stat("back", "Returned", num(n((r) => r.status === "Returned"), 0))}
+      ${stat("alert", "Urgent", num(n((r) => r.priority === "Urgent" && r.status === "Pending"), 0), "Pending")}
+    </div>
+    <nav class="tabs bre-tabs apr-tabs" aria-label="Request lists">
+      ${tab("all", "All requests")}${tab("mine_to_act", "My approvals", mineToAct.length)}${tab("mine", "My requests")}${tab("trash", "Trash", trash.length)}
+    </nav>
+    <div class="toolbar">
+      <div class="search-box">${icon("search")}<input class="search-input" id="apr-q" placeholder="Search ID, title, requester..." value="${esc(ui.q)}"></div>
+      <span class="summary" id="apr-summary"></span>
+    </div>
+    <div class="toolbar apr-filters">
+      ${sel("status", "Any status", data.statuses)}${sel("type", "Any type", data.types)}${sel("priority", "Any priority", data.priorities)}
+      ${sel("department", "Any department", data.departments)}${sel("requester", "Any requester", people)}${sel("approver", "Any approver", approvers)}
+      <label class="date-filter">From <input type="date" data-f="from" value="${esc(ui.from)}"></label>
+      <label class="date-filter">To <input type="date" data-f="to" value="${esc(ui.to)}"></label>
+      <button class="btn btn-sm" id="apr-clear">Clear</button>
+    </div>
+    <div id="apr-list"></div>`;
+  $$("[data-tab]", view).forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); ui.tab = a.dataset.tab; approvalsPage(view); }));
+  $("#apr-q").addEventListener("input", (e) => { ui.q = e.target.value; drawApprovals(); });
+  $$("[data-f]", view).forEach((el) => el.addEventListener("change", () => { ui[el.dataset.f] = el.value; drawApprovals(); }));
+  $("#apr-clear").addEventListener("click", () => { Object.assign(ui, APR_EMPTY_UI, { q: "" }); approvalsPage(view); });
+  $("#apr-new")?.addEventListener("click", () => editRequest());
+  $("#apr-flow")?.addEventListener("click", workflowSettings);
+  $("#apr-export")?.addEventListener("click", () => {
+    const rows = filteredApprovals();
+    downloadCsv(`approvals-${todayISO()}.csv`, [
+      ["Request ID", "Title", "Type", "Requester", "Department", "Amount", "Priority", "Status", "Current level", "Current approver", "Submitted", "Needed by", "Decided"],
+      ...rows.map((r) => [r.code, r.title, r.type, r.requester_name, r.department, r.amount ?? "", r.priority, r.deleted_at ? "In Trash" : r.status, r.current_label, r.current_approver, aprDay(r), r.needed_by || "", String(r.decided_at || "").slice(0, 10)]),
+    ]);
+  });
+  drawApprovals();
+  if (openId) openRequest(openId);
+}
+
+function filteredApprovals() {
+  const ui = state.ui.approvals;
+  const q = ui.q.trim().toLowerCase();
+  return state.appr.requests.filter((r) => {
+    if (ui.tab === "trash" ? !r.deleted_at : r.deleted_at) return false;
+    if (ui.tab === "mine_to_act" && !r.mine_to_act) return false;
+    if (ui.tab === "mine" && !r.is_mine) return false;
+    if (ui.status && r.status !== ui.status) return false;
+    if (ui.type && r.type !== ui.type) return false;
+    if (ui.priority && r.priority !== ui.priority) return false;
+    if (ui.department && r.department !== ui.department) return false;
+    if (ui.requester && r.requester_name !== ui.requester) return false;
+    if (ui.approver && r.current_approver !== ui.approver) return false;
+    if (ui.from && aprDay(r) < ui.from) return false;
+    if (ui.to && aprDay(r) > ui.to) return false;
+    return !q || [r.code, r.title, r.requester_name, r.type, r.department, r.description].some((v) => String(v || "").toLowerCase().includes(q));
+  });
+}
+
+function drawApprovals() {
+  const list = $("#apr-list");
+  if (!list) return;
+  const ui = state.ui.approvals;
+  const rows = filteredApprovals();
+  const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  $("#apr-summary").innerHTML = `<b>${rows.length}</b> request${rows.length === 1 ? "" : "s"}${total ? ` · <b>${inr(total)}</b>` : ""}`;
+  if (!rows.length) {
+    const msg = { mine_to_act: "Nothing is waiting for your approval.", mine: "You haven't raised any requests yet.", trash: "Trash is empty." }[ui.tab] || "No requests yet.";
+    list.innerHTML = `<div class="empty"><b>${ui.q || Object.keys(APR_EMPTY_UI).some((k) => ui[k]) ? "Nothing matches these filters." : msg}</b>
+      ${ui.tab !== "trash" && can("approvals", "create") ? `<div class="row-actions" style="justify-content:center"><button class="btn btn-primary" id="apr-empty-new">${icon("plus")}New request</button></div>` : ""}</div>`;
+    $("#apr-empty-new")?.addEventListener("click", () => editRequest());
+    return;
+  }
+  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="apr-table">
+    <thead><tr><th>Request ID</th><th>Title</th><th>Type</th><th>Requester</th><th>Department</th><th class="num">Amount (₹)</th><th>Priority</th>
+      <th>Current level</th><th>Current approver</th><th>Status</th><th>Submitted</th><th>Needed by</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr data-id="${r.id}" class="${r.mine_to_act ? "apr-mine" : ""}">
+      <td class="nowrap"><b class="apr-code">${esc(r.code)}</b></td>
+      <td class="wrap"><div class="t">${esc(r.title)}</div></td>
+      <td class="nowrap">${esc(r.type)}</td>
+      <td class="nowrap">${esc(r.requester_name || "")}</td>
+      <td class="nowrap">${r.department ? esc(r.department) : dash}</td>
+      <td class="num">${r.amount == null ? dash : num(r.amount, 0)}</td>
+      <td>${aprPriority(r.priority)}</td>
+      <td class="nowrap">${r.current_label ? esc(r.current_label) : dash}</td>
+      <td class="nowrap">${r.current_approver ? `${esc(r.current_approver)}${r.mine_to_act ? ' <span class="pill amber">You</span>' : ""}` : dash}</td>
+      <td>${aprStatus(r)}</td>
+      <td class="nowrap">${aprDay(r) ? fmtDate(aprDay(r)) : dash}</td>
+      <td class="nowrap">${r.needed_by ? fmtDate(r.needed_by) : dash}</td></tr>`).join("")}</tbody>
+  </table></div></div>`;
+  $$("#apr-list tbody tr").forEach((tr) => tr.addEventListener("click", () => openRequest(Number(tr.dataset.id))));
+}
+
+// Who approves each level of a workflow, for previews.
+function levelText(l, wf) {
+  if (l.label) return l.label;
+  if (l.approver_type === "admin") return "Super Admin";
+  if (l.approver_type === "role") return `${wf.roles.find((r) => r.id === Number(l.approver_id))?.name || "Role"} (any)`;
+  return wf.users.find((u) => u.id === Number(l.approver_id))?.name || "Choose a person";
+}
+function chainPreview(levels, wf, amount) {
+  const use = levels.filter((l) => l.min_amount == null || (Number(amount) || 0) >= l.min_amount);
+  const list = use.length ? use : [{ name: "Management", approver_type: "admin" }];
+  return `<ol class="apr-chain">${list.map((l, i) => `<li><span class="lvl">L${i + 1}</span><span><b>${esc(l.name)}</b><span class="s">${esc(levelText(l, wf))}</span></span></li>`).join("")}</ol>`;
+}
+
+async function editRequest(row = null) {
+  let wf;
+  try { wf = await api("approvals/workflows"); } catch (e) { return toast(e.message, true); }
+  const d = state.appr || {};
+  const v = row || { priority: "Normal", type: "" };
+  const opts = (list, cur, blank = "—") => `<option value="">${blank}</option>${list.map((o) => `<option ${o === cur ? "selected" : ""}>${esc(o)}</option>`).join("")}`;
+  const dlg = aprDialog(`<form id="apr-form" novalidate>
+    <header class="dialog-head"><h2>${row ? `Edit ${esc(row.code)}` : "New request"}</h2><button type="button" class="icon-btn" data-x aria-label="Close">${icon("x")}</button></header>
+    <div class="form-grid">
+      <div class="field full"><label for="a-title">Title <span class="req">*</span></label><input id="a-title" value="${esc(v.title || "")}" maxlength="160" placeholder="What is this request for?" autocomplete="off"></div>
+      <div class="field"><label for="a-type">Type <span class="req">*</span></label><select id="a-type">${opts(d.types || wf.types, v.type)}</select></div>
+      <div class="field"><label for="a-priority">Priority</label><select id="a-priority">${(d.priorities || ["Low", "Normal", "High", "Urgent"]).map((p) => `<option ${p === v.priority ? "selected" : ""}>${p}</option>`).join("")}</select></div>
+      <div class="field"><label for="a-amount">Amount (₹)</label><input id="a-amount" type="number" min="0" step="1" value="${v.amount ?? ""}"></div>
+      <div class="field"><label for="a-dept">Department</label><select id="a-dept">${opts(d.departments || [], v.department)}</select></div>
+      <div class="field"><label for="a-needed">Needed by</label><input id="a-needed" type="date" value="${esc(v.needed_by || "")}"></div>
+      <div class="field full"><label for="a-desc">Details</label><textarea id="a-desc" placeholder="Vendor, purpose, dates, anything the approvers need to know">${esc(v.description || "")}</textarea></div>
+      <div class="field full"><label>Attachments</label><div class="att-box"><div class="att-list" id="apr-att"></div>
+        <label class="btn btn-sm att-pick">${icon("upload")}Choose files<input type="file" id="a-files" multiple hidden></label>
+        <span class="muted small" id="a-chosen">Quotations, bills or other papers (optional)</span></div></div>
+      <div class="field full"><label>Approval chain</label><div id="a-chain"></div></div>
+    </div>
+    <p class="form-error" id="a-error" role="alert"></p>
+    <footer class="dialog-foot"><span class="spacer"></span>
+      <button type="button" class="btn" data-x>Cancel</button>
+      <button type="button" class="btn" id="a-draft">Save draft</button>
+      <button type="submit" class="btn btn-primary" id="a-submit">${row?.status === "Returned" ? "Resubmit" : "Submit for approval"}</button></footer>
+  </form>`, true);
+  const chain = () => {
+    const t = $("#a-type").value;
+    $("#a-chain").innerHTML = t ? chainPreview(wf.workflows[t] || [], wf, $("#a-amount").value) : '<span class="muted small">Choose a type to see who will approve it.</span>';
+  };
+  $("#a-type").addEventListener("change", chain);
+  $("#a-amount").addEventListener("input", chain);
+  chain();
+  const input = $("#a-files");
+  input.addEventListener("change", () => {
+    const big = [...input.files].filter((f) => f.size > MAX_UPLOAD);
+    if (big.length) { input.value = ""; $("#a-chosen").textContent = `Too large (over 95 MB): ${big.map((f) => f.name).join(", ")}`; return; }
+    $("#a-chosen").textContent = input.files.length ? [...input.files].map((f) => f.name).join(", ") : "No files chosen";
+  });
+  if (row) drawRequestFiles(row, $("#apr-att"), true);
+  const save = async (submit, btn) => {
+    const body = { title: $("#a-title").value, type: $("#a-type").value, priority: $("#a-priority").value, amount: $("#a-amount").value,
+      department: $("#a-dept").value, needed_by: $("#a-needed").value, description: $("#a-desc").value, submit };
+    if (!body.title.trim()) { $("#a-error").textContent = "Enter a title."; return $("#a-title").focus(); }
+    if (!body.type) { $("#a-error").textContent = "Choose the request type."; return $("#a-type").focus(); }
+    btn.disabled = true;
+    $("#a-error").textContent = "";
+    try {
+      const saved = row ? await api(`approvals/${row.id}`, { method: "PUT", body }) : await api("approvals", { method: "POST", body });
+      row = saved;
+      const failed = [];
+      for (const file of [...input.files]) {
+        $("#a-chosen").textContent = `Uploading ${file.name}…`;
+        try { await uploadRequestFile(saved.id, file); } catch (e) { failed.push(`${file.name}: ${e.message}`); }
+      }
+      if (failed.length) {
+        input.value = "";
+        drawRequestFiles(saved, $("#apr-att"), true);
+        $("#a-error").textContent = `Saved, but some files didn't upload: ${failed.join("; ")}`;
+        return;
+      }
+      dlg.close();
+      toast(submit ? `${saved.code} sent for approval` : `${saved.code} saved as draft`);
+      await refreshCounts();
+      render();
+    } catch (e) { $("#a-error").textContent = e.message; }
+    finally { btn.disabled = false; }
+  };
+  $("#apr-form").addEventListener("submit", (e) => { e.preventDefault(); save(true, $("#a-submit")); });
+  $("#a-draft").addEventListener("click", (e) => save(false, e.currentTarget));
+  $("#a-title").focus();
+}
+
+function uploadRequestFile(id, file) {
+  return fetch(`/api/approval-files/${id}?name=${encodeURIComponent(file.name)}`, {
+    method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: file,
+  }).then(async (res) => {
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || `Upload failed (${res.status})`);
+    return out;
+  });
+}
+
+async function drawRequestFiles(r, box, editable) {
+  box.innerHTML = '<span class="muted small">Loading files…</span>';
+  let files;
+  try { files = await api(`approval-files/${r.id}`); } catch (e) { box.innerHTML = `<span class="small" style="color:var(--red)">${esc(e.message)}</span>`; return; }
+  box.innerHTML = files.length ? files.map((f) => `<div class="att-item">${icon("file")}
+      <a href="/api/approval-files/${r.id}/${f.id}" target="_blank" rel="noopener">${esc(f.file_name)}</a>
+      <span class="muted small">${fmtSize(f.size_bytes || 0)} · ${esc(f.uploaded_by || "")}</span>
+      <a class="icon-btn" href="/api/approval-files/${r.id}/${f.id}?download=1" title="Download">${icon("download")}</a>
+      ${editable ? `<button type="button" class="icon-btn" data-del="${f.id}" title="Delete file">${icon("trash")}</button>` : ""}</div>`).join("")
+    : '<span class="muted small">No files attached.</span>';
+  box.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Delete this file?")) return;
+    try { await api(`approval-files/${r.id}/${b.dataset.del}`, { method: "DELETE" }); drawRequestFiles(r, box, editable); } catch (e) { toast(e.message, true); }
+  }));
+}
+
+// State of each level, from the request's status and history since it was last submitted.
+function levelStates(r) {
+  const h = r.history || [];
+  let start = 0;
+  h.forEach((x, i) => { if (x.action === "Submitted" || x.action === "Resubmitted") start = i; });
+  const recent = h.slice(start);
+  return r.levels.map((l, i) => {
+    const act = [...recent].reverse().find((x) => x.level === i && ["Approved", "Rejected", "Returned"].includes(x.action));
+    if (r.status === "Approved" || (i < r.current_level && act?.action === "Approved")) return { cls: "done", text: "Approved", act };
+    if (i === r.current_level && ["Rejected", "Returned"].includes(r.status)) return { cls: r.status === "Rejected" ? "bad" : "ret", text: r.status, act };
+    if (i === r.current_level && r.status === "Pending") return { cls: "now", text: "Waiting" };
+    if (i === r.current_level && r.status === "Withdrawn") return { cls: "skip", text: "Withdrawn" };
+    return { cls: "next", text: r.status === "Draft" ? "Not submitted" : i < r.current_level ? "Approved" : "Not reached" };
+  });
+}
+
+async function openRequest(id) {
+  let r;
+  try { r = await api(`approvals/${id}`); } catch (e) { return toast(e.message, true); }
+  const states = levelStates(r);
+  const editable = r.is_mine && ["Draft", "Returned"].includes(r.status) && !r.deleted_at;
+  const canTrash = !r.deleted_at && (isAdmin() || can("approvals", "delete") || (r.is_mine && ["Draft", "Withdrawn", "Rejected", "Returned"].includes(r.status)));
+  const canFiles = !r.deleted_at && (isAdmin() || (r.is_mine && ["Draft", "Returned", "Pending"].includes(r.status)));
+  const row = (k, v) => `<div><span class="k">${k}</span><span class="v">${v}</span></div>`;
+  const dlg = aprDialog(`
+    <header class="dialog-head"><h2>${esc(r.code)} · ${esc(r.title)}</h2><button type="button" class="icon-btn" data-x aria-label="Close">${icon("x")}</button></header>
+    <div class="apr-detail">
+      <div class="apr-badges">${aprStatus(r)} ${aprPriority(r.priority)} <span class="pill blue">${esc(r.type)}</span>${r.current_label ? ` <span class="muted small">${esc(r.current_label)}</span>` : ""}</div>
+      <div class="apr-facts">
+        ${row("Requester", esc(r.requester_name || ""))}
+        ${row("Department", r.department ? esc(r.department) : dash)}
+        ${row("Amount", r.amount == null ? dash : inr(r.amount))}
+        ${row("Needed by", r.needed_by ? fmtDate(r.needed_by) : dash)}
+        ${row("Submitted", r.submitted_at ? fmtDateTime(r.submitted_at) : dash)}
+        ${row("Decided", r.decided_at ? fmtDateTime(r.decided_at) : dash)}
+      </div>
+      ${r.description ? `<div class="apr-desc">${esc(r.description)}</div>` : ""}
+      <h4>Approval levels</h4>
+      ${r.levels.length ? `<ol class="apr-levels">${r.levels.map((l, i) => { const s = states[i]; return `<li class="${s.cls}">
+        <span class="dot">${s.cls === "done" ? icon("check") : i + 1}</span>
+        <div><b>L${i + 1} · ${esc(l.name)}</b><span class="s">${esc(l.label)}</span>
+          ${s.act ? `<span class="s">${esc(s.act.action)} by ${esc(s.act.user_name)} · ${fmtDateTime(s.act.created_at)}${s.act.comment ? `<br>“${esc(s.act.comment)}”` : ""}</span>` : ""}</div>
+        <span class="pill ${{ done: "green", bad: "red", ret: "blue", now: "amber" }[s.cls] || "gray"}">${s.text}</span></li>`; }).join("")}</ol>`
+        : '<p class="muted small">The approval levels are set when the request is submitted.</p>'}
+      <h4>Attachments</h4><div class="att-list" id="apr-files"></div>
+      ${canFiles ? `<label class="btn btn-sm att-pick">${icon("upload")}Add files<input type="file" id="apr-add-files" multiple hidden></label>` : ""}
+      <h4>History</h4>
+      <ul class="apr-history">${r.history.map((x) => `<li><b>${esc(x.action)}</b>${x.level != null ? ` <span class="muted">at L${x.level + 1}</span>` : ""} · ${esc(x.user_name || "")}
+        <span class="muted small">${fmtDateTime(x.created_at)}</span>${x.comment ? `<div class="c">${esc(x.comment)}</div>` : ""}</li>`).reverse().join("")}</ul>
+      ${r.deleted_at ? "" : `<div class="field full"><label for="apr-comment">Comment${r.can_act ? " (required to return or reject)" : ""}</label><textarea id="apr-comment" placeholder="Add a note"></textarea></div>`}
+      <p class="form-error" id="apr-error" role="alert"></p>
+    </div>
+    <footer class="dialog-foot apr-actions">
+      ${canTrash ? `<button class="btn btn-danger" data-act="trash">${icon("trash")}Move to Trash</button>` : ""}
+      ${r.deleted_at && (isAdmin() || can("approvals", "delete") || r.is_mine) ? `<button class="btn" data-act="restore">Restore</button>` : ""}
+      ${r.deleted_at && isAdmin() ? `<button class="btn btn-danger" data-act="purge">Delete forever</button>` : ""}
+      <span class="spacer"></span>
+      ${!r.deleted_at ? `<button class="btn" data-act="comment">${icon("chat")}Comment</button>` : ""}
+      ${r.is_mine && r.status === "Pending" && !r.deleted_at ? `<button class="btn" data-act="withdraw">Withdraw</button>` : ""}
+      ${editable ? `<button class="btn btn-soft" data-act="edit">${icon("edit")}${r.status === "Returned" ? "Edit & resubmit" : "Edit draft"}</button>` : ""}
+      ${r.can_act ? `<button class="btn" data-act="return">${icon("back")}Return</button>
+        <button class="btn danger" data-act="reject">${icon("x")}Reject</button>
+        <button class="btn btn-primary" data-act="approve">${icon("check")}${r.mine_to_act ? "Approve" : "Approve as Super Admin"}</button>` : ""}
+    </footer>`, true);
+  drawRequestFiles(r, $("#apr-files"), canFiles);
+  $("#apr-add-files")?.addEventListener("change", async (e) => {
+    const input = e.currentTarget;
+    for (const f of [...input.files]) {
+      if (f.size > MAX_UPLOAD) { toast(`${f.name} is over 95 MB`, true); continue; }
+      try { await uploadRequestFile(r.id, f); } catch (err) { toast(`${f.name}: ${err.message}`, true); }
+    }
+    input.value = "";
+    drawRequestFiles(r, $("#apr-files"), canFiles);
+  });
+  dlg.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", async () => {
+    const act = b.dataset.act;
+    const comment = $("#apr-comment")?.value.trim() || "";
+    if (act === "edit") return editRequest(r);
+    if ((act === "reject" || act === "return") && !comment) { $("#apr-error").textContent = `Add a comment saying why you ${act} it.`; return $("#apr-comment").focus(); }
+    if (act === "comment" && !comment) { $("#apr-error").textContent = "Write a comment first."; return $("#apr-comment").focus(); }
+    if (act === "purge" && !confirm(`Delete ${r.code} and its files for good? This can't be undone.`)) return;
+    if (act === "reject" && !confirm(`Reject ${r.code}?`)) return;
+    b.disabled = true;
+    try {
+      if (act === "purge") await api(`approvals/${r.id}`, { method: "DELETE" });
+      else await api(`approvals/${r.id}/${act}`, { method: "POST", body: { comment } });
+      toast({ approve: "Approved", reject: "Rejected", return: "Returned to the requester", withdraw: "Withdrawn", comment: "Comment added", trash: "Moved to Trash", restore: "Restored", purge: "Deleted" }[act]);
+      await refreshCounts();
+      if (["trash", "purge"].includes(act)) dlg.close();
+      else openRequest(r.id);
+      if (location.hash.startsWith("#/approvals/")) history.replaceState(null, "", "#/approvals");
+      if (parseRoute().page === "approvals") approvalsPage($("#view"));
+    } catch (e) { $("#apr-error").textContent = e.message; b.disabled = false; }
+  }));
+}
+
+async function workflowSettings() {
+  let wf;
+  try { wf = await api("approvals/workflows"); } catch (e) { return toast(e.message, true); }
+  const flows = JSON.parse(JSON.stringify(wf.workflows));
+  let cur = wf.types[0];
+  const dlg = aprDialog(`
+    <header class="dialog-head"><h2>Workflow settings</h2><button type="button" class="icon-btn" data-x aria-label="Close">${icon("x")}</button></header>
+    <div class="wf-body">
+      <nav class="wf-types" id="wf-types"></nav>
+      <div class="wf-main">
+        <p class="muted small">Requests go through these levels in order. A level with a minimum amount is skipped for smaller requests. The Super Admin can always approve any level.</p>
+        <div id="wf-levels"></div>
+        <div class="row-actions"><button type="button" class="btn btn-sm" id="wf-add">${icon("plus")}Add level</button>
+          <button type="button" class="btn btn-sm" id="wf-copy">${icon("copy")}Use these levels for all types</button></div>
+      </div>
+    </div>
+    <p class="form-error" id="wf-error" role="alert"></p>
+    <footer class="dialog-foot"><span class="spacer"></span><button class="btn" data-x>Cancel</button><button class="btn btn-primary" id="wf-save">Save workflows</button></footer>`, true);
+  const draw = () => {
+    $("#wf-types").innerHTML = wf.types.map((t) => `<button type="button" class="${t === cur ? "on" : ""}" data-t="${esc(t)}">${esc(t)}<span>${flows[t]?.length || 0} level${flows[t]?.length === 1 ? "" : "s"}</span></button>`).join("");
+    $$("#wf-types [data-t]").forEach((b) => b.addEventListener("click", () => { cur = b.dataset.t; draw(); }));
+    const levels = (flows[cur] ||= []);
+    $("#wf-levels").innerHTML = levels.length ? levels.map((l, i) => `<div class="wf-level" data-i="${i}">
+        <span class="lvl">L${i + 1}</span>
+        <input data-k="name" value="${esc(l.name)}" placeholder="Level name, e.g. Head of department" aria-label="Level name">
+        <select data-k="approver_type" aria-label="Approved by">
+          <option value="admin" ${l.approver_type === "admin" ? "selected" : ""}>Super Admin</option>
+          <option value="user" ${l.approver_type === "user" ? "selected" : ""}>A person</option>
+          <option value="role" ${l.approver_type === "role" ? "selected" : ""}>Anyone in a role</option></select>
+        ${l.approver_type === "user" ? `<select data-k="approver_id" aria-label="Person"><option value="">Choose…</option>${wf.users.filter((u) => u.active).map((u) => `<option value="${u.id}" ${u.id === Number(l.approver_id) ? "selected" : ""}>${esc(u.name || u.email)}</option>`).join("")}</select>`
+          : l.approver_type === "role" ? `<select data-k="approver_id" aria-label="Role"><option value="">Choose…</option>${wf.roles.map((r) => `<option value="${r.id}" ${r.id === Number(l.approver_id) ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select>` : "<span></span>"}
+        <input data-k="min_amount" type="number" min="0" step="1" value="${l.min_amount ?? ""}" placeholder="From ₹ (any)" aria-label="Only from amount">
+        <span class="wf-btns"><button type="button" class="icon-btn" data-mv="-1" title="Move up" ${i ? "" : "disabled"}>↑</button><button type="button" class="icon-btn" data-mv="1" title="Move down" ${i < levels.length - 1 ? "" : "disabled"}>↓</button>
+        <button type="button" class="icon-btn" data-rm title="Remove level">${icon("trash")}</button></span></div>`).join("")
+      : '<div class="empty small">No levels. Requests of this type will go to the Super Admin.</div>';
+    $$("#wf-levels .wf-level").forEach((rowEl) => {
+      const l = levels[Number(rowEl.dataset.i)];
+      rowEl.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", () => {
+        const k = el.dataset.k;
+        l[k] = k === "approver_id" ? Number(el.value) || null : k === "min_amount" ? (el.value === "" ? null : Number(el.value)) : el.value;
+        if (k === "approver_type") { l.approver_id = null; draw(); }
+      }));
+      rowEl.querySelector("[data-rm]").addEventListener("click", () => { levels.splice(Number(rowEl.dataset.i), 1); draw(); });
+      rowEl.querySelectorAll("[data-mv]").forEach((b) => b.addEventListener("click", () => {
+        const i = Number(rowEl.dataset.i), j = i + Number(b.dataset.mv);
+        [levels[i], levels[j]] = [levels[j], levels[i]];
+        draw();
+      }));
+    });
+  };
+  draw();
+  $("#wf-add").addEventListener("click", () => { (flows[cur] ||= []).push({ name: "", approver_type: "admin", approver_id: null, min_amount: null }); draw(); $("#wf-levels .wf-level:last-child input")?.focus(); });
+  $("#wf-copy").addEventListener("click", () => {
+    if (!confirm(`Give every request type the same levels as ${cur}?`)) return;
+    for (const t of wf.types) flows[t] = JSON.parse(JSON.stringify(flows[cur]));
+    draw();
+  });
+  $("#wf-save").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    for (const t of wf.types) {
+      const bad = (flows[t] || []).findIndex((l) => l.approver_type !== "admin" && !l.approver_id);
+      if (bad >= 0) { cur = t; draw(); $("#wf-error").textContent = `${t}: choose who approves level ${bad + 1}.`; return; }
+    }
+    btn.disabled = true;
+    try {
+      await api("approvals/workflows", { method: "PUT", body: { workflows: flows } });
+      dlg.close();
+      toast("Workflows saved. New submissions use them.");
+    } catch (err) { $("#wf-error").textContent = err.message; }
+    finally { btn.disabled = false; }
+  });
 }
 
 /* =========================================================== users & access */

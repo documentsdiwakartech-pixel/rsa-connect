@@ -15,6 +15,8 @@ export const PERMISSION_MODULES = [
   { key: "revenue", label: "Revenue", group: "Finance", actions: ["view", "create", "edit", "delete", "export"] },
   { key: "expenses", label: "Approval/Expenses", group: "Finance", actions: ["view", "create", "edit", "delete", "export", "approve"],
     note: "Approve = set an expense to Approved or Rejected." },
+  { key: "approvals", label: "Approvals", group: "Finance", actions: ["view", "create", "edit", "delete", "export", "approve"],
+    note: "Everyone sees their own requests and those waiting for them. Create = raise requests, Edit = see all requests, Delete = move any to Trash. Approvers are set in Workflow settings." },
   { key: "employees", label: "Employees", group: "Team", actions: ["view", "create", "edit", "delete", "export"] },
   { key: "review", label: "Department Review", group: "Team", actions: ["view", "create", "edit", "delete", "export"] },
   { key: "bre26", label: "BRE 26", group: "Events", actions: ["view", "create", "edit", "delete", "export"] },
@@ -29,6 +31,7 @@ const EMPLOYEE_DEFAULT = {
   documents: ["view"],
   revenue: ["view", "create", "edit", "export"],
   expenses: ["view", "create", "edit", "export"],
+  approvals: ["view", "create"],
   bre26: ["view", "create", "edit", "export"],
 };
 

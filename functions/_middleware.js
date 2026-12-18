@@ -19,7 +19,7 @@ export async function onRequest(context) {
   // DELETE carries no body and, like PUT, always needs a CORS preflight cross-site.
   if (["POST", "PUT", "PATCH"].includes(request.method)) {
     const type = request.headers.get("content-type") || "";
-    const isUpload = (url.pathname === "/api/documents/upload" || url.pathname.startsWith("/api/bre-photo/") || url.pathname.startsWith("/api/expense-files/") || url.pathname === "/api/profile/photo")
+    const isUpload = (url.pathname === "/api/documents/upload" || url.pathname.startsWith("/api/bre-photo/") || url.pathname.startsWith("/api/expense-files/") || url.pathname.startsWith("/api/approval-files/") || url.pathname === "/api/profile/photo")
       && type.startsWith("application/octet-stream");
     if (!type.includes("application/json") && !isUpload) {
       return new Response(JSON.stringify({ error: "Expected JSON" }), { status: 415, headers });

@@ -89,6 +89,17 @@ Until this is set up, the sign-in page says reset emails aren't switched on, and
 
 Each expense has **Checked by**, **Verified by** and **Approved by**. Attach bills or supporting documents in the expense form (any file type, up to 95 MB each, stored in the R2 bucket under `expense-files/`). The list shows how many files each expense has; open the expense to view, download or delete them. Deleting an expense deletes its files.
 
+## Approvals (multi-level)
+
+**Approvals** in the menu handles purchase, payment, reimbursement, travel, leave, event and other requests that need sign-off, level by level.
+
+- **New request**: title, type, amount, priority, department, needed-by date, details and attachments. The form shows the approval chain before you submit. Save as a draft or submit straight away. Each request gets an ID like `APR-0001`.
+- **Approving**: the request waits at L1, then L2, and so on. The approver of the current level can **Approve** (moves to the next level, or finishes it), **Return** (sends it back to the requester to edit and resubmit) or **Reject**. Return and Reject need a comment. The Super Admin can act on any level.
+- **Workflow settings** (Super Admin): the levels for each request type. A level is approved by one person, by anyone in a role, or by any Super Admin, and can apply only from an amount upwards (for example, Management only for ₹50,000 and above). New types start with one level: Management (Super Admin). Changes apply to new submissions; requests already in progress keep their levels.
+- **Lists**: All requests, My approvals (with a count in the menu), My requests and Trash, with search, filters and Export (CSV).
+- **Who sees what**: everyone sees their own requests and the ones they approve. People whose role has *Approvals → Edit* see all requests; *Delete* lets them move any request to Trash. The Employee role can view and raise requests.
+- **Emails**: when Gmail is set up (above), approvers get an email when a request reaches their level, and the requester gets one when it is approved, returned or rejected.
+
 ## Documents: names and release dates
 
 When uploading, each file name can be edited before **Start upload**, and a **Release date** (the date the document was issued) can be set. Both can be changed later with the pencil button. Sort the list by name, release date or recently added. Older documents whose date was only the upload day are shown with **Add date**.
