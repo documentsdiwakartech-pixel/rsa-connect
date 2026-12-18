@@ -346,6 +346,7 @@ $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const err = $("#login-error");
   err.textContent = "";
+  $("#forgot-msg").hidden = true;
   const btn = e.target.querySelector("button[type=submit]");
   btn.disabled = true;
   btn.textContent = "Signing in…";
@@ -365,26 +366,27 @@ $(".pw-toggle").addEventListener("click", (e) => {
   input.type = input.type === "password" ? "text" : "password";
   e.currentTarget.setAttribute("aria-label", input.type === "password" ? "Show password" : "Hide password");
 });
-// Forgot password: email a one-time reset link.
-$("#forgot-link").addEventListener("click", (e) => {
+// Forgot password: emails a one-time reset link straight to the email typed above.
+$("#forgot-link").addEventListener("click", async (e) => {
   e.preventDefault();
-  const box = $("#forgot-box");
-  box.hidden = !box.hidden;
-  if (!box.hidden) { $("#forgot-email").value = $("#login-id").value; $("#forgot-email").focus(); }
-});
-$("#forgot-send").addEventListener("click", async (e) => {
-  const msg = $("#forgot-msg");
-  msg.className = "note";
-  msg.textContent = "";
-  const email = $("#forgot-email").value.trim();
-  if (!email) { msg.className = "form-error"; msg.textContent = "Enter the email you sign in with."; return; }
-  const btn = e.currentTarget;
-  btn.disabled = true;
+  const link = e.currentTarget, msg = $("#forgot-msg"), err = $("#login-error");
+  const email = $("#login-id").value.trim();
+  err.textContent = "";
+  msg.hidden = true;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    err.textContent = "Type your email above, then click Forgot password? again.";
+    $("#login-id").focus();
+    return;
+  }
+  if (link.dataset.busy) return;
+  link.dataset.busy = "1";
+  link.textContent = "Sending…";
   try {
     const r = await api("auth/forgot", { method: "POST", body: { email } });
     msg.textContent = r.message;
-  } catch (ex) { msg.className = "form-error"; msg.textContent = ex.message; }
-  finally { btn.disabled = false; }
+    msg.hidden = false;
+  } catch (ex) { err.textContent = ex.message; }
+  finally { delete link.dataset.busy; link.textContent = "Forgot password?"; }
 });
 
 // The link in the reset email opens /#reset=<token>.

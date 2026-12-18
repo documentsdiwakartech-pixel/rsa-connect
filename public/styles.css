@@ -510,14 +510,6 @@ td.nowrap { white-space: nowrap; }
 .pw-banner[hidden] { display: none; }
 .pw-banner .i { width: 16px; height: 16px; flex: none; }
 .pw-banner a { font-weight: 600; }
-.forgot-box { background: var(--orange-50); border: 1px solid var(--orange-100); border-radius: 10px; padding: 10px 12px; margin: -6px 0 14px; }
-.forgot-box p.small { margin: 0 0 8px; color: var(--text-2); }
-.forgot-row { display: flex; gap: 8px; }
-.login-card .forgot-row input { margin: 0; flex: 1; min-width: 0; }
-.forgot-box .note { margin: 8px 0 0; background: #fff; }
-.forgot-box .note:empty { display: none; }
-.forgot-box .form-error:empty { display: none; }
-.forgot-box .form-error { margin: 8px 0 0; }
 .check-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-top: 6px; cursor: pointer; font-weight: 400 !important; font-size: 13.5px; }
 .check-row input { margin-top: 3px; accent-color: var(--orange-600); }
 .check-row:hover { background: var(--orange-50); }
