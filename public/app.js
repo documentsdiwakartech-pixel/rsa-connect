@@ -1177,12 +1177,6 @@ const STALL_STATUSES = ["Booked", "Vacant", "Reserved", "Blocked"];
 const PHOTO_MAX = 5 * 1024 * 1024;
 const PHOTO_OK = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
-const BRE_GROUPS = [
-  { key: "overview", label: "Overview", icon: "grid", tabs: [["overview", "Overview", "grid"]] },
-  { key: "programme", label: "Programme", icon: "calendar", tabs: [["panel", "Panel discussions", "chat"], ["hall1", "Activity Hall-1", "calendar"], ["hall2", "Activity Hall-2", "calendar"]] },
-  { key: "people", label: "People", icon: "users", tabs: [["speakers", "Panel speakers", "mic"], ["guests", "Lamp lighting guests", "flame"], ["team", "Coordination team", "users"]] },
-  { key: "exhibition", label: "Exhibition", icon: "store", tabs: [["stalls", "Stalls", "store"], ["participants", "Participants & sponsors", "ticket"]] },
-];
 
 // Switching sections keeps the page header and navigation in place and only swaps the content.
 async function swapPane(body, draw) {
@@ -1205,7 +1199,7 @@ async function brePage(view, tab) {
     $("#bre-print")?.addEventListener("click", () => window.print());
     body = $("#bre-body");
   }
-  $("#bre-nav").innerHTML = sectionNav(BRE_GROUPS, tab, "bre26", `${title} sections`);
+  $("#bre-nav").innerHTML = sectionNav(BRE_TABS, tab, "bre26", `${title} sections`);
   if ($("#bre-print")) $("#bre-print").hidden = tab === "overview";
   body.dataset.printTitle = `${title} · ${label}`;
   await swapPane(body, (pane) => {
@@ -1579,19 +1573,10 @@ async function editSession(row = null, prefill = {}) {
   $("#s-title").focus();
 }
 
-// ---- Section navigation: main groups as a segmented control, sub-sections as tabs below.
-function sectionNav(groups, active, base, ariaLabel) {
-  const group = groups.find((g) => g.tabs.some(([k]) => k === active)) || groups[0];
-  const remembered = (state.ui.navMemory ||= {});
-  remembered[base + group.key] = active;
-  return `<div class="secnav">
-    <nav class="seg" aria-label="${esc(ariaLabel)}">${groups.map((g) => {
-      const to = remembered[base + g.key] || g.tabs[0][0];
-      return `<a href="#/${base}/${to}" class="${g === group ? "on" : ""}" ${g === group ? 'aria-current="page"' : ""}>${icon(g.icon)}<span>${esc(g.label)}</span></a>`;
-    }).join("")}</nav>
-    ${group.tabs.length > 1 ? `<nav class="subtabs" aria-label="${esc(group.label)}">${group.tabs.map(([k, l, ic]) =>
-      `<a href="#/${base}/${k}" class="${k === active ? "on" : ""}" ${k === active ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>` : ""}
-  </div>`;
+// ---- Section navigation: one row of tabs (the original layout).
+function sectionNav(tabs, active, base, ariaLabel) {
+  return `<nav class="tabs bre-tabs" aria-label="${esc(ariaLabel)}">${tabs.map(([k, l, ic]) =>
+    `<a href="#/${base}/${k}" class="${k === active ? "active" : ""}" ${k === active ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>`;
 }
 
 function fmtTime(t) {
@@ -1703,7 +1688,7 @@ async function reviewPage(view, tab) {
   view.innerHTML = `
     ${pageHead({ icon: "clipboard", title: esc(title), lede: "One report per department per day: its updates, health, open issues and the head's remarks.",
       actions: tab === "departments" || !can("review", "export") ? "" : `<button class="btn" id="rv-print">${icon("printer")}Print / PDF</button>${tab === "summary" ? `<button class="btn" id="rv-csv">${icon("download")}Download Excel</button>` : ""}` })}
-    ${sectionNav(REVIEW_TABS.map(([k, l, ic]) => ({ key: k, label: l, icon: ic, tabs: [[k, l, ic]] })), tab, "review", `${title} sections`)}
+    ${sectionNav(REVIEW_TABS, tab, "review", `${title} sections`)}
     <div id="rv-body" class="tab-body" data-print-title="${esc(title)} · ${esc(REVIEW_TABS.find(([k]) => k === tab)[1])}"><div class="muted">Loading…</div></div>`;
   $("#rv-print")?.addEventListener("click", () => window.print());
   const body = $("#rv-body");
