@@ -820,3 +820,7 @@ tr.apr-mine { background: #fffaf3; }
 @media print { .secnav, .ag-toolbar { display: none !important; } }
 .spk-tools .search-box .search-input { padding-left: 34px; }
 @media (max-width: 760px) { .secnav .seg a .i { display: none; } .secnav .seg a { padding: 8px 6px; font-size: 13.5px; } }
+
+/* Sign-in screen: round RSA logo */
+.login-logo.login-logo-round { width: 132px; height: 132px; margin-bottom: 22px; border-radius: 50%; }
+@media (max-width: 760px) { .login-logo.login-logo-round { width: 108px; height: 108px; } }
