@@ -36,6 +36,37 @@ export async function bulkStalls(request, env, json, HttpError) {
   return json({ added, skipped: stmts.length - added });
 }
 
+// POST /api/bre_stalls/import {rows: [{stall_no, size, zone, booked_by, contact_person, amount, payment_status, notes}]}
+// Booked stalls from the Excel booking sheet. A stall number that already exists is updated
+// (its member link and phone are kept); new numbers are added.
+export async function importStalls(request, env, json, HttpError) {
+  let b;
+  try { b = await request.json(); } catch { throw new HttpError(400, "Invalid JSON body."); }
+  const rows = Array.isArray(b.rows) ? b.rows : [];
+  if (!rows.length) throw new HttpError(400, "No stalls found in the sheet.");
+  if (rows.length > 1000) throw new HttpError(400, "Import at most 1000 stalls at a time.");
+  const t = (v, n = 300) => { const s = String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n); return s || null; };
+  const PAY = ["Pending", "Partial", "Paid", "Complimentary"];
+  const clean = rows.map((r) => ({
+    stall_no: t(r.stall_no, 40), size: t(r.size, 60), zone: t(r.zone, 80), booked_by: t(r.booked_by), contact_person: t(r.contact_person, 120),
+    amount: Number(r.amount) || 0, payment_status: PAY.includes(r.payment_status) ? r.payment_status : "Pending", notes: t(r.notes, 2000),
+  })).filter((r) => r.stall_no);
+  const db = env.DB;
+  const before = new Set((await db.prepare("SELECT lower(stall_no) AS n FROM bre_stalls").all()).results.map((r) => r.n));
+  const sql = `INSERT INTO bre_stalls (stall_no, size, zone, status, booked_by, contact_person, amount, payment_status, notes)
+      VALUES (?1, ?2, ?3, CASE WHEN ?4 IS NULL THEN 'Vacant' ELSE 'Booked' END, ?4, ?5, ?6, ?7, ?8)
+    ON CONFLICT(stall_no COLLATE NOCASE) DO UPDATE SET size = COALESCE(excluded.size, size), zone = COALESCE(excluded.zone, zone),
+      status = CASE WHEN excluded.booked_by IS NULL THEN status ELSE 'Booked' END, booked_by = COALESCE(excluded.booked_by, booked_by),
+      contact_person = COALESCE(excluded.contact_person, contact_person), amount = excluded.amount, payment_status = excluded.payment_status,
+      notes = COALESCE(excluded.notes, notes), updated_at = datetime('now')`;
+  for (let i = 0; i < clean.length; i += 100) {
+    await db.batch(clean.slice(i, i + 100).map((r) => db.prepare(sql)
+      .bind(r.stall_no, r.size, r.zone, r.booked_by, r.contact_person, r.amount, r.payment_status, r.notes)));
+  }
+  const added = new Set(clean.filter((r) => !before.has(r.stall_no.toLowerCase())).map((r) => r.stall_no.toLowerCase())).size;
+  return json({ added, updated: new Set(clean.map((r) => r.stall_no.toLowerCase())).size - added });
+}
+
 // /api/bre-photo/:table/:id  GET (image) | PUT (raw image bytes, ?type=image/png) | DELETE
 export async function photoRoute({ request, env, table, id, json, HttpError }) {
   if (!PHOTO_TABLES.has(table)) throw new HttpError(404, "Not found");

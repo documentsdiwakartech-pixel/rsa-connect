@@ -6,7 +6,7 @@ import {
   newAccessCode, hashAccessCode, sha256, readCookie, SESSION_COOKIE, randomHex, newSession,
 } from "../../src/auth.js";
 import { documentsRoute, listVisible, filterVisible, VISIBLE_SQL } from "../../src/documents.js";
-import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
+import { BRE_TABLES, bulkStalls, importStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
 import { expenseFilesRoute, deleteExpenseFiles } from "../../src/expense-files.js";
 import { reviewRoute, reviewScope, departmentsRoute, syncDepartmentMembers } from "../../src/review.js";
 import { approvalsRoute, approvalFilesRoute } from "../../src/approvals.js";
@@ -940,6 +940,7 @@ export async function onRequest({ request, env, params, data, waitUntil }) {
       else if (!reviewAll(user)) throw new HttpError(403, "Only the Super Admin can change the department list.");
     }
     if (a === "bre-photo") { need(user, "bre26", method === "GET" ? "view" : "edit"); return await photoRoute({ request, env, table: b, id: c, json, HttpError }); }
+    if (a === "bre_stalls" && b === "import" && method === "POST") { need(user, "bre26", "create"); need(user, "bre26", "edit"); return await importStalls(request, env, json, HttpError); }
     if (a === "bre_stalls" && b === "bulk" && method === "POST") { need(user, "bre26", "create"); return await bulkStalls(request, env, json, HttpError); }
     if (TABLES.has(a) && !c) {
       const res = await crud(request, env, user, a, b);

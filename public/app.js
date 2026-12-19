@@ -1293,6 +1293,7 @@ async function breStalls(body) {
     <div class="card card-pad stall-card">
       <div class="card-title-row"><h3>Stall map</h3>${stallLegend(all)}
         <span class="spacer"></span>${can("bre26", "create") ? `<button class="btn btn-sm no-print" id="stall-bulk">${icon("plus")}Add stalls</button>
+        ${can("bre26", "edit") ? `<button class="btn btn-sm no-print" id="stall-import">${icon("upload")}Import from Excel</button><input type="file" id="stall-file" accept=".xlsx" hidden>` : ""}
         <button class="btn btn-sm btn-primary no-print" id="bre-add">${icon("plus")}Add one stall</button>` : ""}</div>
       ${all.length ? stallGrid(all) : `<div class="empty"><b>No stalls yet.</b><br>Use <b>Add stalls</b> to create them in one go (for example A1 to A40), then mark each one as booked.</div>`}
     </div>
@@ -1306,6 +1307,12 @@ async function breStalls(body) {
   $$("[data-only]").forEach((b) => b.addEventListener("click", () => { ui.only = b.dataset.only; breStalls(body); }));
   $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
   $("#bre-add")?.addEventListener("click", () => openModuleForm(key));
+  $("#stall-import")?.addEventListener("click", () => $("#stall-file").click());
+  $("#stall-file")?.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) importStallSheet(file, () => breStalls(body));
+  });
   $("#stall-bulk")?.addEventListener("click", () => openForm({
     title: "Add stalls",
     fields: [
@@ -1322,6 +1329,65 @@ async function breStalls(body) {
     },
   }));
   drawModule(key);
+}
+
+// Reads a stall booking sheet: a header row with "Stall No.", then one row per stall.
+// A row with a name but no stall number starts a section (e.g. "First View", "RSA"),
+// which becomes the stalls' Hall / zone.
+function parseStallSheet(sheet) {
+  const norm = (v) => String(v ?? "").toLowerCase().replace(/[^a-z]/g, "");
+  const h = sheet.findIndex((r) => r.some((c) => /^stallno/.test(norm(c))));
+  if (h < 0) throw new Error("Couldn't find a “Stall No.” column in this sheet.");
+  const col = (...names) => sheet[h].findIndex((c) => names.some((n) => norm(c).startsWith(n)));
+  const c = { no: col("stallno"), size: col("stallsize", "size"), co: col("company", "exhibitor", "bookedby"), person: col("contact"),
+    date: col("bookingdate", "date"), value: col("totalstallvalue", "value", "amount"), adv: col("bookingadvance", "advance"),
+    bal: col("balance"), pay: col("paymentstatus", "payment"), rem: col("remarks", "notes") };
+  const get = (r, i) => (i < 0 ? "" : String(r[i] ?? "").replace(/\s+/g, " ").trim());
+  const money = (v) => Number(String(v).replace(/[^\d.]/g, "")) || 0;
+  const out = [];
+  let zone = "";
+  for (const r of sheet.slice(h + 1)) {
+    const no = get(r, c.no).replace(/^(\d+)\s+([A-Za-z])$/, "$1$2").replace(/\s*-\s*/g, "-").replace(/\s*&\s*/g, " & ");
+    const company = get(r, c.co);
+    if (!no) { if (company) zone = company; continue; }
+    const value = money(get(r, c.value)), adv = money(get(r, c.adv));
+    const bal = c.bal >= 0 && get(r, c.bal) !== "" ? money(get(r, c.bal)) : value - adv;
+    const payText = get(r, c.pay);
+    const status = /paid|full/i.test(payText) || (value && bal <= 0) ? "Paid" : adv > 0 || /adv|partial/i.test(payText) ? "Partial" : /comp/i.test(payText) ? "Complimentary" : "Pending";
+    const size = get(r, c.size);
+    const notes = [adv ? `Advance received ₹${adv.toLocaleString("en-IN")}` : "", value ? `Balance ₹${bal.toLocaleString("en-IN")}` : "",
+      get(r, c.date) ? `Booked on ${get(r, c.date)}` : "", payText && status === "Pending" ? `Payment note: ${payText}` : "", get(r, c.rem)].filter(Boolean).join(" · ");
+    out.push({ stall_no: no, size: /^\d+(\.\d+)?$/.test(size) ? `${size} sq m` : size, zone, booked_by: company, contact_person: get(r, c.person),
+      amount: value, payment_status: status, notes });
+  }
+  return out;
+}
+
+async function importStallSheet(file, onDone) {
+  let rows;
+  try { rows = parseStallSheet(await readFirstSheet(file)); } catch (e) { toast(e.message || "Couldn't read this file."); return; }
+  if (!rows.length) { toast("No stalls found in this sheet."); return; }
+  const existing = new Set((state.rows.bre_stalls || []).map((s) => String(s.stall_no).toLowerCase()));
+  const fresh = rows.filter((r) => !existing.has(r.stall_no.toLowerCase())).length;
+  const zones = [...new Set(rows.map((r) => r.zone || "No section"))];
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  openInfo("Import stalls", `
+    <p><b>${rows.length}</b> booked stalls found in <b>${esc(file.name)}</b>: ${fresh} new, ${rows.length - fresh} already in the portal (they'll be updated).</p>
+    <p class="muted small">${zones.map((z) => `${esc(z)}: ${rows.filter((r) => (r.zone || "No section") === z).length}`).join(" · ")} · Total value ${inr(total)}</p>
+    <div class="table-wrap" style="max-height:300px"><table class="stack"><thead><tr><th>Stall</th><th>Section</th><th>Size</th><th>Company</th><th class="num">Value</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td class="lead" data-label="Stall">${esc(r.stall_no)}</td><td data-label="Section">${esc(r.zone)}</td><td data-label="Size">${esc(r.size)}</td><td data-label="Company">${esc(r.booked_by)}</td><td class="num" data-label="Value">${inr(r.amount)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="form-error" id="si-error"></p>
+    <div class="row-actions"><span class="spacer"></span><button class="btn" id="si-cancel">Cancel</button><button class="btn btn-primary" id="si-go">${icon("upload")}Import ${rows.length} stalls</button></div>`);
+  $("#si-cancel").addEventListener("click", () => $("#info-dialog").close());
+  $("#si-go").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await api("bre_stalls/import", { method: "POST", body: { rows } });
+      $("#info-dialog").close();
+      toast(`${r.added} stall${r.added === 1 ? "" : "s"} added · ${r.updated} updated`);
+      onDone();
+    } catch (ex) { $("#si-error").textContent = ex.message; e.target.disabled = false; }
+  });
 }
 
 // Speakers text -> [{ name, role }]. Handles one-per-line, "1. … 2. …" numbering, and
