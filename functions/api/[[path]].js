@@ -8,7 +8,7 @@ import {
 import { documentsRoute, listVisible, filterVisible, VISIBLE_SQL } from "../../src/documents.js";
 import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
 import { expenseFilesRoute, deleteExpenseFiles } from "../../src/expense-files.js";
-import { reviewRoute, reviewScope, departmentsRoute } from "../../src/review.js";
+import { reviewRoute, reviewScope, departmentsRoute, syncDepartmentMembers } from "../../src/review.js";
 import { approvalsRoute, approvalFilesRoute } from "../../src/approvals.js";
 import { PERMISSION_MODULES, ACTIONS, DEFAULT_STAFF_PASSWORD, can, cleanPermissions, permissionsFor, mergePermissions } from "../../src/access.js";
 import { sendMail, mailConfigured } from "../../src/mailer.js";
@@ -941,7 +941,15 @@ export async function onRequest({ request, env, params, data, waitUntil }) {
     }
     if (a === "bre-photo") { need(user, "bre26", method === "GET" ? "view" : "edit"); return await photoRoute({ request, env, table: b, id: c, json, HttpError }); }
     if (a === "bre_stalls" && b === "bulk" && method === "POST") { need(user, "bre26", "create"); return await bulkStalls(request, env, json, HttpError); }
-    if (TABLES.has(a) && !c) return await crud(request, env, user, a, b);
+    if (TABLES.has(a) && !c) {
+      const res = await crud(request, env, user, a, b);
+      // A new or changed employee role / department head puts that person in the department.
+      if ((a === "employees" || a === "review_departments") && (method === "POST" || method === "PUT" || method === "PATCH") && res.ok) {
+        const rowId = Number(b) || (await res.clone().json().catch(() => ({}))).id;
+        if (rowId) await syncDepartmentMembers(env.DB, a === "employees" ? { employeeId: rowId } : { departmentId: rowId }).catch((e) => console.error(e));
+      }
+      return res;
+    }
     throw new HttpError(404, "Not found");
   } catch (err) {
     if (err instanceof HttpError) return json({ error: err.message }, err.status);

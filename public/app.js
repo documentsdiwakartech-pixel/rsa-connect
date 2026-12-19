@@ -250,7 +250,7 @@ const MODULES = {
     lede: "RSA's own staff.",
     fields: [
       { key: "name", label: "Full name", required: true },
-      { key: "role", label: "Role" },
+      { key: "role", label: "Role", hint: "Pick their department (e.g. Graphic Designer): their login then sees that department in Department Review." },
       { key: "status", label: "Status", type: "select", options: ["Active", "On leave", "Left"], default: "Active" },
       { key: "joined_on", label: "Joined on", type: "date" },
       { key: "phone", label: "Phone", type: "tel" },
@@ -1026,6 +1026,8 @@ async function modulePage(view, key) {
   $("#mod-export")?.addEventListener("click", () => exportModule(key));
   $("#mod-search").addEventListener("input", (e) => { ui.q = e.target.value; drawModule(key); });
   if (can("members") && mod.fields.some((f) => f.type === "member")) await loadMembers();
+  // Employees: suggest the department names as roles, so a login lands in the right Department Review.
+  if (key === "employees" && can("review")) mod.fields.find((f) => f.key === "role").list = (await api("review_departments").catch(() => [])).map((d) => d.name);
   state.rows[key] = await api(key);
   drawModule(key);
 }

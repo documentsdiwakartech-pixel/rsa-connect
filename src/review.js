@@ -28,6 +28,27 @@ export async function reviewScope(db, user, all) {
   return new Set(results.map((r) => r.department_id));
 }
 
+// Puts each employee login in the department that matches their job, using what the admin
+// already keeps in RSA Connect:
+//   - a department's "Head (employee)" is that person's login (matched by name), and
+//   - an Employees record whose Role names a department (e.g. "Graphic Designer") links
+//     the login with the same email or name.
+// It only adds people; the Departments ticks in Users & access can still be changed by hand.
+// Pass { employeeId } or { departmentId } to look at just that record.
+export async function syncDepartmentMembers(db, { employeeId, departmentId } = {}) {
+  const sameName = (a, b) => `lower(trim(${a})) = lower(trim(${b}))`;
+  await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO department_members (department_id, user_id)
+      SELECT d.id, u.id FROM review_departments d JOIN users u ON u.role = 'staff' AND u.active = 1 AND ${sameName("u.name", "d.head")}
+      WHERE trim(coalesce(d.head, '')) != ''${departmentId ? " AND d.id = ?1" : employeeId ? " AND 0" : ""}`).bind(...(departmentId ? [departmentId] : [])),
+    db.prepare(`INSERT OR IGNORE INTO department_members (department_id, user_id)
+      SELECT d.id, u.id FROM employees e
+        JOIN review_departments d ON trim(coalesce(e.role, '')) != '' AND (${sameName("e.role", "d.name")} OR instr(lower(e.role), lower(d.name)) > 0)
+        JOIN users u ON u.role = 'staff' AND u.active = 1 AND ((trim(coalesce(e.email, '')) != '' AND lower(trim(e.email)) = u.email) OR ${sameName("e.name", "u.name")})
+      WHERE coalesce(e.status, '') != 'Left'${employeeId ? " AND e.id = ?1" : departmentId ? " AND d.id = ?1" : ""}`).bind(...(employeeId ? [employeeId] : departmentId ? [departmentId] : [])),
+  ]);
+}
+
 // GET /api/review_departments[/:id], limited to the person's own departments.
 export async function departmentsRoute({ db, user, all, id, json, HttpError }) {
   const where = all ? "" : " WHERE id IN (SELECT department_id FROM department_members WHERE user_id = ?1)";

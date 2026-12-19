@@ -3,7 +3,7 @@
 // Every step is safe to repeat.
 import { BRE_SCHEMA } from "./bre.js";
 import { EXPENSE_FILES_SCHEMA } from "./expense-files.js";
-import { REVIEW_SCHEMA, seedDepartments } from "./review.js";
+import { REVIEW_SCHEMA, seedDepartments, syncDepartmentMembers } from "./review.js";
 import { ACCESS_SCHEMA, USER_COLUMNS, seedRoles, seedStaff, grantReviewToEmployees } from "./access.js";
 import { STAFF } from "./staff.js";
 import { APPROVALS_SCHEMA, seedApprovals } from "./approvals.js";
@@ -21,7 +21,7 @@ const DOCUMENT_COLUMNS = {
 
 // Raise this whenever upgrade() gains a step. Databases already at this version skip the
 // whole upgrade with one query, so a fresh server instance answers its first request quickly.
-const SCHEMA_VERSION = "2026-12-19b";
+const SCHEMA_VERSION = "2026-12-19c";
 
 let upgraded = null;
 
@@ -66,6 +66,11 @@ async function runUpgrade(db) {
   await seedStaff(db, STAFF, (p) => hashPassword(p));
   await seedApprovals(db);
   await grantReviewToEmployees(db);
+  // Link employees to their departments once, from department heads and Employees roles.
+  if (!(await db.prepare("SELECT value FROM app_settings WHERE key = 'dept_members_synced'").first())) {
+    await syncDepartmentMembers(db);
+    await db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('dept_members_synced', '1')").run();
+  }
   // The document date used to be filled in automatically with the upload day. It is now the
   // release date chosen by the admin, so clear the automatic values once.
   const reset = await db.prepare("SELECT value FROM app_settings WHERE key = 'release_date_reset'").first();
