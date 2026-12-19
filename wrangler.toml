@@ -1,6 +1,6 @@
 # Deployed as a Cloudflare Worker with static assets.
 # Cloudflare Workers Builds runs `npx wrangler deploy` on every push to main.
-name = "rsa-connect"
+name = "rsa-portal"
 main = "src/worker.js"
 compatibility_date = "2026-01-01"
 

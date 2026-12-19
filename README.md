@@ -24,7 +24,7 @@ The app runs as a **Cloudflare Worker with static assets** (`src/worker.js` serv
    - **Project name:** `rsa-connect` (must match `name` in `wrangler.toml`)
    - **Build command:** leave empty
    - **Deploy command:** `npx wrangler deploy`
-3. Click **Deploy**. The site appears at `https://rsa-connect.<your-subdomain>.workers.dev`. Every push to `main` redeploys it.
+3. Click **Deploy**. The site appears at `https://rsa-portal.<your-subdomain>.workers.dev`. Every push to `main` redeploys it.
 
 ### Set up file storage (for Documents)
 
@@ -78,7 +78,7 @@ Sign in as admin → **Import members** → choose the RSA members `.xlsx` → *
 4. In Cloudflare → Workers & Pages → `rsa-connect` → **Settings → Variables and Secrets**, add as **Secret**:
    - `SMTP_USER` = the Gmail address
    - `SMTP_PASS` = the app password (no spaces)
-   - optional `APP_URL` = the site address used in the link, e.g. `https://rsa-connect.documentsdiwakartech.workers.dev`
+   - optional `APP_URL` = the site address used in the link, e.g. `https://rsa-portal.documentsdiwakartech.workers.dev`
 5. Deploy. Test with **Forgot password?** on the sign-in page.
 
 Until this is set up, the sign-in page says reset emails aren't switched on, and the Super Admin resets passwords from **Users & access**. Other mail servers work too: set `SMTP_HOST` and `SMTP_PORT` (465 or 587).
