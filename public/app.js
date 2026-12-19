@@ -620,7 +620,15 @@ async function render() {
   const seq = ++renderSeq;
   renderNav();
   const { page, id, sub } = parseRoute();
-  const view = $("#view");
+  // Each page draws into its own box. Opening another page replaces the box, so a slower
+  // page that finishes loading later can't draw over the one now open. BRE 26 keeps its box
+  // while switching sections, for smooth switching.
+  const root = $("#view");
+  let view = root.firstElementChild;
+  if (!(view && view.classList.contains("page-box") && view.dataset.page === page && page === "bre26")) {
+    root.innerHTML = `<div class="page-box" data-page="${esc(page)}"></div>`;
+    view = root.firstElementChild;
+  }
   closeSearch();
   try {
     if (page === "profile" && isStaff()) return await profilePage(view);
@@ -646,7 +654,15 @@ async function render() {
   }
 }
 
-window.addEventListener("hashchange", () => { render(); $("#view").focus({ preventScroll: true }); window.scrollTo(0, 0); $("#app-shell").classList.remove("mobile-open"); });
+let lastPage = parseRoute().page;
+window.addEventListener("hashchange", () => {
+  const { page } = parseRoute();
+  const samePage = page === lastPage && ["bre26", "review"].includes(page);
+  lastPage = page;
+  render();
+  if (!samePage) { $("#view").focus({ preventScroll: true }); window.scrollTo(0, 0); }
+  $("#app-shell").classList.remove("mobile-open");
+});
 
 /* =========================================================== dashboards */
 const stat = (ic, label, value, foot = "", cls = "") =>
@@ -1161,22 +1177,45 @@ const STALL_STATUSES = ["Booked", "Vacant", "Reserved", "Blocked"];
 const PHOTO_MAX = 5 * 1024 * 1024;
 const PHOTO_OK = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
+const BRE_GROUPS = [
+  { key: "overview", label: "Overview", icon: "grid", tabs: [["overview", "Overview", "grid"]] },
+  { key: "programme", label: "Programme", icon: "calendar", tabs: [["panel", "Panel discussions", "chat"], ["hall1", "Activity Hall-1", "calendar"], ["hall2", "Activity Hall-2", "calendar"]] },
+  { key: "people", label: "People", icon: "users", tabs: [["speakers", "Panel speakers", "mic"], ["guests", "Lamp lighting guests", "flame"], ["team", "Coordination team", "users"]] },
+  { key: "exhibition", label: "Exhibition", icon: "store", tabs: [["stalls", "Stalls", "store"], ["participants", "Participants & sponsors", "ticket"]] },
+];
+
+// Switching sections keeps the page header and navigation in place and only swaps the content.
+async function swapPane(body, draw) {
+  body.style.minHeight = body.offsetHeight + "px"; // no jump while the next section loads
+  body.innerHTML = '<div class="tab-pane"></div>';
+  const pane = body.firstElementChild;
+  try { await draw(pane); } finally { if (pane.isConnected) body.style.minHeight = ""; }
+}
+
 async function brePage(view, tab) {
   if (!BRE_TABS.some(([k]) => k === tab)) tab = "overview";
   const [, label] = BRE_TABS.find(([k]) => k === tab);
-  view.innerHTML = `
-    ${pageHead({ icon: "ticket", title: esc(lbl("bre26", "BRE 26")), lede: "Stalls, speakers, agenda, team and guests for BRE 2026." , actions: tab === "overview" || !can("bre26", "export") ? "" : `<button class="btn" id="bre-print">${icon("printer")}Print</button>` })}
-    <nav class="tabs bre-tabs" aria-label="BRE 26 sections">${BRE_TABS.map(([k, l, ic]) =>
-      `<a href="#/bre26/${k}" class="${k === tab ? "active" : ""}" ${k === tab ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>
-    <div id="bre-body" data-print-title="${esc(lbl("bre26", "BRE 26"))} · ${esc(label)}"><div class="muted">Loading…</div></div>`;
-  $("#bre-print")?.addEventListener("click", () => window.print());
-  const body = $("#bre-body");
-  if (tab === "overview") return breOverview(body);
-  if (tab === "stalls") return breStalls(body);
-  if (tab === "speakers") return brePeople(body, "bre_speakers");
-  if (tab === "guests") return brePeople(body, "bre_guests");
-  if (BRE_VENUES[tab]) return breAgenda(body, BRE_VENUES[tab]);
-  return breTable(body, tab === "team" ? "bre_team" : "bre26");
+  const title = lbl("bre26", "BRE 26");
+  let body = view.querySelector("#bre-body");
+  if (!body) {
+    view.innerHTML = `
+      ${pageHead({ icon: "ticket", title: esc(title), lede: "Stalls, speakers, agenda, team and guests for BRE 2026.", actions: can("bre26", "export") ? `<button class="btn" id="bre-print">${icon("printer")}Print</button>` : "" })}
+      <div id="bre-nav"></div>
+      <div id="bre-body" class="tab-body"></div>`;
+    $("#bre-print")?.addEventListener("click", () => window.print());
+    body = $("#bre-body");
+  }
+  $("#bre-nav").innerHTML = sectionNav(BRE_GROUPS, tab, "bre26", `${title} sections`);
+  if ($("#bre-print")) $("#bre-print").hidden = tab === "overview";
+  body.dataset.printTitle = `${title} · ${label}`;
+  await swapPane(body, (pane) => {
+    if (tab === "overview") return breOverview(pane);
+    if (tab === "stalls") return breStalls(pane);
+    if (tab === "speakers") return brePeople(pane, "bre_speakers");
+    if (tab === "guests") return brePeople(pane, "bre_guests");
+    if (BRE_VENUES[tab]) return breAgenda(pane, BRE_VENUES[tab]);
+    return breTable(pane, tab === "team" ? "bre_team" : "bre26");
+  });
 }
 
 // Plain searchable table (coordination team, participants), reusing the module table.
@@ -1344,56 +1383,215 @@ function parsePeople(raw) {
   return parts.map(splitPerson).filter(Boolean);
 }
 
-const SPEAKERS_SHOWN = 6; // longer lists (over 8) show the first 6 and a "Show all" link
-function agendaSlot(r, venue) {
-  const time = (t) => (t ? fmtTime(t) : "");
-  let title = String(r.title || "").trim();
+// ---- Agenda: list of headings per day; click a session for its full details.
+const AGENDA_DAYS = ["all", ...BRE_DAYS];
+const timeRange = (r) => (r.start_time ? `${fmtTime(r.start_time)}${r.end_time ? ` – ${fmtTime(r.end_time)}` : ""}` : "Time TBD");
+const byStart = (a, b) => String(a.day).localeCompare(String(b.day)) || String(a.start_time || "99").localeCompare(String(b.start_time || "99")) || a.id - b.id;
+
+// Speakers of a session, and its topic. A long list of names typed in the topic box is
+// shown as the speakers, with the topic marked as missing.
+function sessionPeople(r) {
   let people = parsePeople(r.speakers);
-  // A long list of names typed into the topic box: show it as speakers and flag the missing topic.
+  let title = String(r.title || "").trim();
   let noTopic = false;
   if (!people.length && title.length > 90) {
     const guess = parsePeople(title);
     if (guess.length >= 3 && guess.filter((p) => p.role).length >= 2) { people = guess; noTopic = true; }
   }
-  const fold = people.length > SPEAKERS_SHOWN + 2;
-  const person = (p, i) => `<li class="${fold && i >= SPEAKERS_SHOWN ? "more" : ""}"><span class="pn">${esc(p.name)}</span>${p.role ? `<span class="pr">${esc(p.role)}</span>` : ""}</li>`;
-  const label = venue === "Panel discussion" ? "Panelists" : "Speakers";
-  return `<div class="slot" role="button" tabindex="0" data-session="${r.id}">
-    <div class="slot-time">${r.start_time ? `<span class="t1">${time(r.start_time)}</span>${r.end_time ? `<span class="t2">to ${time(r.end_time)}</span>` : ""}` : '<span class="t2">Time TBD</span>'}</div>
-    <div class="slot-body">
-      ${noTopic ? '<h4 class="slot-title missing">Topic not added yet <span>(the names were typed in the topic box; edit to fix)</span></h4>' : `<h4 class="slot-title">${esc(title)}</h4>`}
-      ${r.moderator ? `<div class="slot-mod"><span class="tag">${venue === "Panel discussion" ? "Moderator" : "In charge"}</span>${esc(r.moderator)}</div>` : ""}
-      ${people.length ? `<div class="slot-people ${fold ? "collapsed" : ""}">
-        <div class="tag">${label} · ${people.length}</div>
-        <ol>${people.map(person).join("")}</ol>
-        ${fold ? `<button type="button" class="link-btn" data-more>Show all ${people.length}</button>` : ""}</div>` : ""}
-      ${r.notes ? `<p class="slot-notes">${esc(r.notes)}</p>` : ""}
-    </div></div>`;
+  return { title, people, noTopic };
 }
+const peopleList = (people) => `<ol class="ppl-list">${people.map((p) => `<li><span class="pn">${esc(p.name)}</span>${p.role ? `<span class="pr">${esc(p.role)}</span>` : ""}</li>`).join("")}</ol>`;
 
 async function breAgenda(body, venue) {
-  const sessions = (await api("bre_sessions")).filter((r) => r.venue === venue);
+  const ui = (state.ui.agenda ||= { day: "all" });
+  const all = (await api("bre_sessions")).filter((r) => r.venue === venue).sort(byStart);
   if (!body.isConnected) return;
-  body.innerHTML = `<div class="agenda">${BRE_DAYS.map((day) => {
-    const rows = sessions.filter((r) => r.day === day);
-    return `<section class="card agenda-day">
-      <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}</span>
-        ${can("bre26", "create") ? `<button class="btn btn-sm no-print" data-add-day="${day}">${icon("plus")}Add</button>` : ""}</header>
-      ${rows.length ? rows.map((r) => agendaSlot(r, venue)).join("") : `<div class="empty small">Nothing planned yet.</div>`}
-    </section>`;
-  }).join("")}</div>`;
-  $$("[data-add-day]").forEach((b) => b.addEventListener("click", () => openModuleForm("bre_sessions", null, { venue, day: b.dataset.addDay })));
-  $$("[data-more]", body).forEach((b) => b.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const box = b.closest(".slot-people");
-    const open = box.classList.toggle("collapsed");
-    b.textContent = open ? `Show all ${box.querySelectorAll("li").length}` : "Show fewer";
-  }));
-  $$("[data-session]", body).forEach((el) => {
-    const open = () => openModuleForm("bre_sessions", sessions.find((r) => r.id === Number(el.dataset.session)));
-    el.addEventListener("click", open);
-    el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(); } });
+  const isPanel = venue === "Panel discussion";
+  const count = (d) => (d === "all" ? all.length : all.filter((r) => r.day === d).length);
+  const days = ui.day === "all" ? BRE_DAYS : [ui.day];
+  body.innerHTML = `
+    <div class="toolbar ag-toolbar no-print">
+      <div class="seg seg-sm" role="tablist" aria-label="Day">${AGENDA_DAYS.map((d) =>
+        `<button type="button" role="tab" aria-selected="${ui.day === d}" class="${ui.day === d ? "on" : ""}" data-day="${d}">${d === "all" ? "All days" : d}<span>${count(d)}</span></button>`).join("")}</div>
+      <span class="spacer"></span>
+      ${can("bre26", "export") && all.length ? `<button class="btn" id="ag-csv">${icon("download")}Download Excel</button>` : ""}
+      ${can("bre26", "create") ? `<button class="btn btn-primary" id="ag-add">${icon("plus")}Add session</button>` : ""}
+    </div>
+    <div class="ag-days">${days.map((day) => {
+      const rows = all.filter((r) => r.day === day);
+      return `<section class="card ag-day">
+        <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}</span>
+          ${can("bre26", "create") ? `<button class="btn btn-sm no-print" data-add-day="${day}">${icon("plus")}Add</button>` : ""}</header>
+        ${rows.length ? `<div class="ag-list">${rows.map((r) => {
+          const { title, people, noTopic } = sessionPeople(r);
+          const meta = [people.length ? `${people.length} ${isPanel ? (people.length === 1 ? "panelist" : "panelists") : (people.length === 1 ? "speaker" : "speakers")}` : "", r.moderator ? `${isPanel ? "Moderator" : "In charge"}: ${r.moderator}` : ""].filter(Boolean);
+          return `<button type="button" class="ag-row" data-session="${r.id}">
+            <span class="ag-time"><b>${r.start_time ? fmtTime(r.start_time) : "TBD"}</b>${r.end_time ? `<small>${fmtTime(r.end_time)}</small>` : ""}</span>
+            <span class="ag-main"><span class="ag-title ${noTopic ? "missing" : ""}">${noTopic ? "Topic not added yet" : esc(title)}</span>
+              ${meta.length ? `<span class="ag-meta">${meta.map(esc).join(" · ")}</span>` : ""}
+              ${people.length ? `<span class="ag-print">${people.map((p) => esc(p.name + (p.role ? ` (${p.role})` : ""))).join("; ")}</span>` : ""}</span>
+            <span class="ag-go" aria-hidden="true">›</span></button>`;
+        }).join("")}</div>` : `<div class="empty small">Nothing planned yet.</div>`}
+      </section>`;
+    }).join("")}</div>`;
+  $$("[data-day]", body).forEach((b) => b.addEventListener("click", () => { ui.day = b.dataset.day; breAgenda(body, venue); }));
+  $$("[data-add-day]", body).forEach((b) => b.addEventListener("click", () => editSession(null, { venue, day: b.dataset.addDay })));
+  $("#ag-add")?.addEventListener("click", () => editSession(null, { venue, day: ui.day === "all" ? "Day 1" : ui.day }));
+  $$("[data-session]", body).forEach((b) => b.addEventListener("click", () => viewSession(all.find((r) => r.id === Number(b.dataset.session)))));
+  $("#ag-csv")?.addEventListener("click", () => {
+    const rows = [["Day", "Starts", "Ends", "Venue", "Topic", isPanel ? "Moderator" : "In charge", "No.", "Speaker", "Designation & organisation", "Notes"]];
+    for (const r of all) {
+      const { title, people, noTopic } = sessionPeople(r);
+      const base = [r.day, r.start_time ? fmtTime(r.start_time) : "", r.end_time ? fmtTime(r.end_time) : "", r.venue, noTopic ? "" : title, r.moderator || ""];
+      if (!people.length) rows.push([...base, "", "", "", r.notes || ""]);
+      people.forEach((p, i) => rows.push([...base, i + 1, p.name, p.role, i === 0 ? r.notes || "" : ""]));
+    }
+    downloadCsv(`bre26-${venue.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-agenda-${todayISO()}.csv`, rows);
   });
+}
+
+function viewSession(r) {
+  if (!r) return;
+  const isPanel = r.venue === "Panel discussion";
+  const { title, people, noTopic } = sessionPeople(r);
+  const dlg = aprDialog(`
+    <header class="dialog-head"><h2>${noTopic ? "Topic not added yet" : esc(title)}</h2><button type="button" class="icon-btn" data-x aria-label="Close">${icon("x")}</button></header>
+    <div class="ses-detail">
+      <div class="ses-chips"><span class="pill">${esc(r.day)}</span><span class="pill gray">${icon("clock")}${timeRange(r)}</span><span class="pill blue">${esc(r.venue)}</span></div>
+      ${noTopic ? '<p class="banner small">The speakers were typed in the topic box. Click Edit, put the topic in Topic and pick the speakers below it.</p>' : ""}
+      ${r.moderator ? `<div class="ses-block"><h4>${isPanel ? "Moderator" : "In charge"}</h4><p>${esc(r.moderator)}</p></div>` : ""}
+      <div class="ses-block"><h4>${isPanel ? "Panelists" : "Speakers"}${people.length ? ` · ${people.length}` : ""}</h4>
+        ${people.length ? peopleList(people) : '<p class="muted small">No speakers added yet.</p>'}</div>
+      ${r.notes ? `<div class="ses-block"><h4>Notes</h4><p class="ses-notes">${esc(r.notes)}</p></div>` : ""}
+    </div>
+    <footer class="dialog-foot">
+      ${can("bre26", "delete") ? `<button type="button" class="btn btn-danger" id="ses-del">${icon("trash")}Delete</button>` : ""}
+      <span class="spacer"></span><button type="button" class="btn" data-x>Close</button>
+      ${can("bre26", "edit") ? `<button type="button" class="btn btn-primary" id="ses-edit">${icon("edit")}Edit</button>` : ""}
+    </footer>`, true);
+  $("#ses-edit")?.addEventListener("click", () => editSession(r));
+  $("#ses-del")?.addEventListener("click", async () => {
+    if (!confirm(`Delete “${noTopic ? "this session" : title}”? This can't be undone.`)) return;
+    try { await api(`bre_sessions/${r.id}`, { method: "DELETE" }); dlg.close(); toast("Session deleted"); render(); } catch (e) { toast(e.message, true); }
+  });
+}
+
+// Add / edit a session. Topic and speakers can be picked from the Panel speakers list.
+const normName = (s) => String(s || "").toLowerCase().replace(/^(mr|mrs|ms|dr|shri|smt|prof)\.?\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+const speakerLine = (s) => [s.name, s.designation, s.organisation].map((x) => String(x || "").trim()).filter(Boolean).join(", ");
+
+async function editSession(row = null, prefill = {}) {
+  let speakers = [];
+  try { speakers = can("bre26") ? await api("bre_speakers") : []; } catch {}
+  speakers.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const v = { ...prefill, ...(row || {}) };
+  const panels = [...new Set(speakers.map((s) => String(s.panel || "").trim()).filter(Boolean))].sort();
+  // Which of the saved speakers are in the Panel speakers list; the rest stay as typed.
+  const chosen = [];
+  const others = [];
+  for (const p of parsePeople(v.speakers)) {
+    const m = speakers.find((s) => normName(s.name) === normName(p.name));
+    if (m && !chosen.includes(m.id)) chosen.push(m.id); else others.push(p.role ? `${p.name}, ${p.role}` : p.name);
+  }
+  const opt = (list, cur) => list.map((o) => `<option ${o === cur ? "selected" : ""}>${esc(o)}</option>`).join("");
+  const dlg = aprDialog(`<form id="ses-form" novalidate>
+    <header class="dialog-head"><h2>${row ? "Edit session" : "Add session"}</h2><button type="button" class="icon-btn" data-x aria-label="Close">${icon("x")}</button></header>
+    <div class="form-grid">
+      ${panels.length ? `<div class="field full ses-fill"><label for="s-panel">${icon("mic")}Fill from a panel</label>
+        <select id="s-panel"><option value="">Choose a panel from Panel speakers…</option>${opt(panels, "")}</select>
+        <span class="hint">Fills the topic and ticks every speaker of that panel. You can change both after.</span></div>` : ""}
+      <div class="field full"><label for="s-title">Topic / activity <span class="req">*</span></label>
+        <input id="s-title" list="s-panels" value="${esc(v.title || "")}" autocomplete="off"><datalist id="s-panels">${panels.map((p) => `<option value="${esc(p)}">`).join("")}</datalist></div>
+      <div class="field"><label for="s-venue">Venue <span class="req">*</span></label><select id="s-venue">${opt(Object.values(BRE_VENUES), v.venue || "Panel discussion")}</select></div>
+      <div class="field"><label for="s-day">Day <span class="req">*</span></label><select id="s-day">${opt(BRE_DAYS, v.day || "Day 1")}</select></div>
+      <div class="field"><label for="s-start">Starts</label><input id="s-start" type="time" value="${esc(v.start_time || "")}"></div>
+      <div class="field"><label for="s-end">Ends</label><input id="s-end" type="time" value="${esc(v.end_time || "")}"></div>
+      <div class="field full"><label for="s-mod">Moderator / in charge</label>
+        <input id="s-mod" list="s-names" value="${esc(v.moderator || "")}" autocomplete="off" placeholder="Type or pick a name"><datalist id="s-names">${speakers.map((s) => `<option value="${esc(s.name)}">${esc([s.designation, s.organisation].filter(Boolean).join(", "))}</option>`).join("")}</datalist></div>
+      <div class="field full"><label>Speakers / panelists <span class="muted small" id="s-count"></span></label>
+        ${speakers.length ? `<div class="spk-pick">
+          <div class="spk-tools"><div class="search-box">${icon("search")}<input class="search-input" id="s-find" type="search" placeholder="Search speakers…"></div>
+            <label class="check-row small"><input type="checkbox" id="s-only"> Ticked only</label></div>
+          <div class="spk-list" id="s-list">${speakers.map((s) => `<label class="spk-item" data-name="${esc(normName([s.name, s.designation, s.organisation, s.panel].join(" ")))}">
+            <input type="checkbox" value="${s.id}" ${chosen.includes(s.id) ? "checked" : ""}>
+            <span class="spk-text"><b>${esc(s.name)}</b><span>${esc([s.designation, s.organisation].filter(Boolean).join(", ") || "—")}</span></span>
+            ${s.panel ? `<span class="spk-panel" title="${esc(s.panel)}">${esc(s.panel)}</span>` : ""}</label>`).join("")}</div></div>`
+          : `<p class="muted small">Add people on the <a href="#/bre26/speakers">Panel speakers</a> tab to pick them here, or type them below.</p>`}
+      </div>
+      <div class="field full"><label for="s-others">${speakers.length ? "Other speakers (not in the list)" : "Speakers"}</label>
+        <textarea id="s-others" placeholder="One per line: Name, Designation, Organisation">${esc(others.join("\n"))}</textarea></div>
+      <div class="field full"><label for="s-notes">Notes</label><textarea id="s-notes">${esc(v.notes || "")}</textarea></div>
+    </div>
+    <p class="form-error" id="s-error" role="alert"></p>
+    <footer class="dialog-foot"><span class="spacer"></span><button type="button" class="btn" data-x>Cancel</button><button type="submit" class="btn btn-primary" id="s-save">${icon("save")}Save</button></footer>
+  </form>`, true);
+  const order = [...chosen]; // keeps the speakers in the order they were ticked
+  const boxes = () => $$("#s-list input[type=checkbox]");
+  const sync = () => {
+    const n = order.length + $("#s-others").value.split("\n").filter((l) => l.trim()).length;
+    $("#s-count").textContent = n ? `· ${n} selected` : "";
+  };
+  const filter = () => {
+    const q = normName($("#s-find")?.value || "");
+    const only = $("#s-only")?.checked;
+    $$("#s-list .spk-item").forEach((el) => { el.hidden = (q && !el.dataset.name.includes(q)) || (only && !el.querySelector("input").checked); });
+  };
+  boxes().forEach((b) => b.addEventListener("change", () => {
+    const id = Number(b.value);
+    const i = order.indexOf(id);
+    if (b.checked && i < 0) order.push(id);
+    if (!b.checked && i >= 0) order.splice(i, 1);
+    sync();
+  }));
+  $("#s-find")?.addEventListener("input", filter);
+  $("#s-only")?.addEventListener("change", filter);
+  $("#s-others").addEventListener("input", sync);
+  $("#s-panel")?.addEventListener("change", (e) => {
+    const panel = e.target.value;
+    if (!panel) return;
+    $("#s-title").value = panel;
+    const members = speakers.filter((s) => String(s.panel || "").trim() === panel);
+    for (const s of members) if (!order.includes(s.id)) order.push(s.id);
+    boxes().forEach((b) => (b.checked = order.includes(Number(b.value))));
+    const day = members.map((s) => s.day).find(Boolean);
+    if (day && BRE_DAYS.includes(day)) $("#s-day").value = day;
+    sync();
+  });
+  sync();
+  $("#ses-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = $("#s-title").value.trim();
+    if (!title) { $("#s-error").textContent = "Enter the topic or activity."; return $("#s-title").focus(); }
+    const lines = [...order.map((id) => speakerLine(speakers.find((s) => s.id === id))), ...$("#s-others").value.split("\n").map((l) => l.trim()).filter(Boolean)];
+    const body = { title, venue: $("#s-venue").value, day: $("#s-day").value, start_time: $("#s-start").value || null, end_time: $("#s-end").value || null,
+      moderator: $("#s-mod").value.trim() || null, speakers: lines.join("\n") || null, notes: $("#s-notes").value.trim() || null };
+    const btn = $("#s-save");
+    btn.disabled = true;
+    try {
+      if (row) await api(`bre_sessions/${row.id}`, { method: "PUT", body });
+      else await api("bre_sessions", { method: "POST", body });
+      dlg.close();
+      toast(row ? "Session saved" : "Session added");
+      render();
+    } catch (err) { $("#s-error").textContent = err.message; }
+    finally { btn.disabled = false; }
+  });
+  $("#s-title").focus();
+}
+
+// ---- Section navigation: main groups as a segmented control, sub-sections as tabs below.
+function sectionNav(groups, active, base, ariaLabel) {
+  const group = groups.find((g) => g.tabs.some(([k]) => k === active)) || groups[0];
+  const remembered = (state.ui.navMemory ||= {});
+  remembered[base + group.key] = active;
+  return `<div class="secnav">
+    <nav class="seg" aria-label="${esc(ariaLabel)}">${groups.map((g) => {
+      const to = remembered[base + g.key] || g.tabs[0][0];
+      return `<a href="#/${base}/${to}" class="${g === group ? "on" : ""}" ${g === group ? 'aria-current="page"' : ""}>${icon(g.icon)}<span>${esc(g.label)}</span></a>`;
+    }).join("")}</nav>
+    ${group.tabs.length > 1 ? `<nav class="subtabs" aria-label="${esc(group.label)}">${group.tabs.map(([k, l, ic]) =>
+      `<a href="#/${base}/${k}" class="${k === active ? "on" : ""}" ${k === active ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>` : ""}
+  </div>`;
 }
 
 function fmtTime(t) {
@@ -1407,19 +1605,34 @@ function fmtTime(t) {
 async function brePeople(body, key) {
   const mod = MODULES[key];
   const ui = (state.ui[key] ||= { q: "" });
-  const rows = await api(key);
-  if (!body.isConnected) return;
   const guests = key === "bre_guests";
+  const [rows, sessions] = await Promise.all([api(key), guests ? [] : api("bre_sessions").catch(() => [])]);
+  if (!body.isConnected) return;
+  if (!guests) {
+    // Panel / topic suggests the panels already used and the panel discussion topics.
+    MODULES.bre_speakers.fields.find((f) => f.key === "panel").list = [...new Set([
+      ...rows.map((r) => String(r.panel || "").trim()),
+      ...sessions.filter((x) => x.venue === "Panel discussion").map((x) => String(x.title || "").trim()).filter((t) => t.length <= 200),
+    ].filter(Boolean))].sort();
+  }
   body.innerHTML = `
     <div class="toolbar no-print">
       <div class="search-box">${icon("search")}<input class="search-input" id="people-search" type="search" placeholder="Search ${mod.label.toLowerCase()}…" value="${esc(ui.q)}"></div>
       <span class="summary">${rows.length ? `<b>${rows.length}</b> ${rows.length === 1 ? mod.singular : mod.singular + "s"}${guests ? "" : ` · ${rows.filter((r) => r.status === "Confirmed").length} confirmed`}` : ""}</span>
       <span class="spacer"></span>
+      ${can("bre26", "export") && rows.length ? `<button class="btn" id="people-csv">${icon("download")}Download Excel</button>` : ""}
       ${can("bre26", "create") ? `<button class="btn btn-primary" id="bre-add">${icon("plus")}Add ${mod.singular}</button>` : ""}
     </div>
     <input type="file" id="photo-pick" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
     <div id="people"></div>`;
   $("#bre-add")?.addEventListener("click", () => openModuleForm(key, null, guests ? { sort_order: rows.length + 1 } : {}));
+  $("#people-csv")?.addEventListener("click", () => {
+    const fields = mod.fields.filter((f) => f.type !== "files");
+    const list = guests ? [...rows].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
+      : [...rows].sort((a, b) => String(a.panel || "~").localeCompare(String(b.panel || "~")) || String(a.name).localeCompare(String(b.name)));
+    downloadCsv(`bre26-${guests ? "lamp-lighting-guests" : "panel-speakers"}-${todayISO()}.csv`,
+      [fields.map((f) => f.label), ...list.map((r) => fields.map((f) => r[f.key] ?? ""))]);
+  });
   const editPhotos = can("bre26", "edit");
   let photoFor = null;
   $("#photo-pick").addEventListener("change", async (e) => {
@@ -1490,9 +1703,8 @@ async function reviewPage(view, tab) {
   view.innerHTML = `
     ${pageHead({ icon: "clipboard", title: esc(title), lede: "One report per department per day: its updates, health, open issues and the head's remarks.",
       actions: tab === "departments" || !can("review", "export") ? "" : `<button class="btn" id="rv-print">${icon("printer")}Print / PDF</button>${tab === "summary" ? `<button class="btn" id="rv-csv">${icon("download")}Download Excel</button>` : ""}` })}
-    <nav class="tabs bre-tabs" aria-label="${esc(title)} sections">${REVIEW_TABS.map(([k, l, ic]) =>
-      `<a href="#/review/${k}" class="${k === tab ? "active" : ""}" ${k === tab ? 'aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>
-    <div id="rv-body" data-print-title="${esc(title)} · ${esc(REVIEW_TABS.find(([k]) => k === tab)[1])}"><div class="muted">Loading…</div></div>`;
+    ${sectionNav(REVIEW_TABS.map(([k, l, ic]) => ({ key: k, label: l, icon: ic, tabs: [[k, l, ic]] })), tab, "review", `${title} sections`)}
+    <div id="rv-body" class="tab-body" data-print-title="${esc(title)} · ${esc(REVIEW_TABS.find(([k]) => k === tab)[1])}"><div class="muted">Loading…</div></div>`;
   $("#rv-print")?.addEventListener("click", () => window.print());
   const body = $("#rv-body");
   const [depts, employees] = await Promise.all([api("review_departments"), can("employees") ? api("employees").catch(() => []) : []]);
@@ -1769,7 +1981,8 @@ function fieldHtml(f, value) {
     input = `<textarea id="${id}" name="${f.key}">${esc(v)}</textarea>`;
   } else {
     const type = f.type === "number" ? "number" : f.type || "text";
-    input = `<input id="${id}" name="${f.key}" type="${type}" value="${esc(v)}" ${f.step ? `step="${f.step}" min="0"` : ""} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ""} autocomplete="off" />`;
+    input = `<input id="${id}" name="${f.key}" type="${type}" value="${esc(v)}" ${f.step ? `step="${f.step}" min="0"` : ""} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ""} ${f.list?.length ? `list="${id}-list"` : ""} autocomplete="off" />`
+      + (f.list?.length ? `<datalist id="${id}-list">${f.list.map((o) => `<option value="${esc(o)}">`).join("")}</datalist>` : "");
   }
   return `<div class="field ${f.full ? "full" : ""}"><label for="${id}">${esc(f.label)}${req}</label>${input}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
 }
@@ -2179,7 +2392,7 @@ async function openRequest(id) {
       if (["trash", "purge"].includes(act)) dlg.close();
       else openRequest(r.id);
       if (location.hash.startsWith("#/approvals/")) history.replaceState(null, "", "#/approvals");
-      if (parseRoute().page === "approvals") approvalsPage($("#view"));
+      if (parseRoute().page === "approvals") render();
     } catch (e) { $("#apr-error").textContent = e.message; b.disabled = false; }
   }));
 }
