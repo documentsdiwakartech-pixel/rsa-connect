@@ -528,10 +528,11 @@ td.nowrap { white-space: nowrap; }
 .pw-banner .i { width: 16px; height: 16px; flex: none; }
 .pw-banner a { font-weight: 600; }
 .check-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-top: 6px; cursor: pointer; font-weight: 400 !important; font-size: 13.5px; }
-.check-row input { margin-top: 3px; accent-color: var(--orange-600); }
+.check-row input { margin-top: 3px; accent-color: var(--orange-600); width: auto; flex: none; }
 .check-row:hover { background: var(--orange-50); }
 .role-checks { display: flex; flex-direction: column; }
 .role-checks.dim { opacity: .5; }
+.dept-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); column-gap: 12px; }
 .user-form { padding: 0 !important; }
 .user-form .row-actions { margin-top: 6px; }
 

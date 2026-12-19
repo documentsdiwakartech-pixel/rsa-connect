@@ -18,7 +18,8 @@ export const PERMISSION_MODULES = [
   { key: "approvals", label: "Approvals", group: "Finance", actions: ["view", "create", "edit", "delete", "export", "approve"],
     note: "Everyone sees their own requests and those waiting for them. Create = raise requests, Edit = see all requests, Delete = move any to Trash. Approvers are set in Workflow settings." },
   { key: "employees", label: "Employees", group: "Team", actions: ["view", "create", "edit", "delete", "export"] },
-  { key: "review", label: "Department Review", group: "Team", actions: ["view", "create", "edit", "delete", "export"] },
+  { key: "review", label: "Department Review", group: "Team", actions: ["view", "create", "edit", "delete", "export", "approve"],
+    note: "Without Approve, people see only the departments they belong to (set in Users & access). Approve = see every department and manage the department list." },
   { key: "bre26", label: "BRE 26", group: "Events", actions: ["view", "create", "edit", "delete", "export"] },
 ];
 const MODULE_KEYS = new Set(PERMISSION_MODULES.map((m) => m.key));
@@ -32,6 +33,7 @@ const EMPLOYEE_DEFAULT = {
   revenue: ["view", "create", "edit", "export"],
   expenses: ["view", "create", "edit", "export"],
   approvals: ["view", "create"],
+  review: ["view", "create", "edit"],
   bre26: ["view", "create", "edit", "export"],
 };
 
@@ -118,6 +120,23 @@ export async function seedRoles(db) {
       .bind("Employee", "RSA staff: dashboard, members, approvals, revenue, shared documents and BRE.", JSON.stringify(EMPLOYEE_DEFAULT)),
     db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('roles_seeded', '1')"),
   ]);
+}
+
+// Department Review was admin-only at first; give the Employee role their own department's
+// review once (each employee sees only the departments they belong to).
+export async function grantReviewToEmployees(db) {
+  const done = await db.prepare("SELECT value FROM app_settings WHERE key = 'review_for_staff'").first();
+  if (done) return;
+  const role = await db.prepare("SELECT id, permissions FROM roles WHERE name = 'Employee'").first();
+  const steps = [];
+  if (role) {
+    let p = {};
+    try { p = JSON.parse(role.permissions || "{}"); } catch {}
+    p.review = [...new Set([...(p.review || []), "view", "create", "edit"])];
+    steps.push(db.prepare("UPDATE roles SET permissions = ?, updated_at = datetime('now') WHERE id = ?").bind(JSON.stringify(p), role.id));
+  }
+  steps.push(db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('review_for_staff', '1')"));
+  await db.batch(steps);
 }
 
 // Creates the employee logins once, with the default password and the Employee role.

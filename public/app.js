@@ -1681,24 +1681,35 @@ const isoDay = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() 
 const longDate = (iso) => (iso ? new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "");
 const reportHealth = (r) => (!r ? "Not filed" : r.status !== "Submitted" ? "Draft" : r.health || "Submitted");
 
+// Super Admin and roles with the review "approve" right see every department and set them up;
+// everyone else sees only the departments they belong to.
+const reviewAll = () => isAdmin() || can("review", "approve");
+
 async function reviewPage(view, tab) {
-  if (!REVIEW_TABS.some(([k]) => k === tab)) tab = "summary";
+  const tabs = reviewAll() ? REVIEW_TABS : REVIEW_TABS.filter(([k]) => k !== "departments");
+  if (!tabs.some(([k]) => k === tab)) tab = "summary";
   const ui = (state.ui.review ||= { date: isoDay(), compare: "", mode: "day", month: isoDay().slice(0, 7) });
   const title = lbl("review", "Department Review");
   view.innerHTML = `
     ${pageHead({ icon: "clipboard", title: esc(title), lede: "One report per department per day: its updates, health, open issues and the head's remarks.",
       actions: tab === "departments" || !can("review", "export") ? "" : `<button class="btn" id="rv-print">${icon("printer")}Print / PDF</button>${tab === "summary" ? `<button class="btn" id="rv-csv">${icon("download")}Download Excel</button>` : ""}` })}
-    ${sectionNav(REVIEW_TABS, tab, "review", `${title} sections`)}
+    ${sectionNav(tabs, tab, "review", `${title} sections`)}
     <div id="rv-body" class="tab-body" data-print-title="${esc(title)} · ${esc(REVIEW_TABS.find(([k]) => k === tab)[1])}"><div class="muted">Loading…</div></div>`;
   $("#rv-print")?.addEventListener("click", () => window.print());
   const body = $("#rv-body");
   const [depts, employees] = await Promise.all([api("review_departments"), can("employees") ? api("employees").catch(() => []) : []]);
   if (!body.isConnected) return;
   MODULES.review_departments.fields.find((f) => f.key === "head").options = employees.filter((e) => e.status !== "Left").map((e) => e.name);
-  if (tab === "departments") return breTable(body, "review_departments");
+  if (tab === "departments") {
+    await breTable(body, "review_departments");
+    body.insertAdjacentHTML("beforeend", `<p class="hint">Employees see only the departments they belong to. Add people to a department in <a href="#/access">Users &amp; access</a> (Edit → Departments).</p>`);
+    return;
+  }
   const active = depts.filter((d) => d.active !== "No");
   if (!active.length) {
-    body.innerHTML = `<div class="empty"><b>No departments yet.</b><br><a href="#/review/departments">Add departments</a> first.</div>`;
+    body.innerHTML = reviewAll()
+      ? `<div class="empty"><b>No departments yet.</b><br><a href="#/review/departments">Add departments</a> first.</div>`
+      : `<div class="empty"><b>You haven't been added to a department yet.</b><br>Ask the Super Admin to add you to your department in Users &amp; access.</div>`;
     return;
   }
   if (tab === "reports") return reviewReports(body, active, ui);
@@ -2471,9 +2482,11 @@ async function accessPage(view) {
       <div class="chips" id="u-chips"></div><span class="summary" id="u-summary"></span>
     </div>
     <div id="u-list"><div class="muted">Loading…</div></div>`;
-  const [users, rolesData] = await Promise.all([api("users"), api("roles")]);
+  const [users, rolesData, depts] = await Promise.all([api("users"), api("roles"), api("review_departments").catch(() => [])]);
   if (!$("#u-list")) return;
   const roles = rolesData.roles;
+  roles.departments = depts;
+  const deptName = new Map(depts.map((d) => [d.id, d.name]));
   const roleName = new Map(roles.map((r) => [r.id, r.name]));
   const statusOf = (u) => (!u.active ? "Disabled" : u.must_change_password ? "Default password" : "Active");
   const draw = () => {
@@ -2497,7 +2510,7 @@ async function accessPage(view) {
       <tbody>${rows.map((u) => `<tr data-id="${u.id}">
         <td><div class="user-cell">${avatarHtml(u, "sm")}<div><span class="t">${esc(u.name || "—")}</span>${u.employee_code ? `<div class="s">${esc(u.employee_code)}</div>` : ""}</div></div></td>
         <td><div>${esc(u.email || "")}</div>${u.phone ? `<div class="s">${esc(u.phone)}</div>` : ""}</td>
-        <td class="wrap">${u.role === "admin" ? `<span class="pill">${icon("lock")}Super Admin</span>` : ""}${u.role_ids.map((id) => `<span class="pill gray">${esc(roleName.get(id) || "")}</span>`).join(" ")}${u.role !== "admin" && !u.role_ids.length ? '<span class="muted small">No role: sees only their profile</span>' : ""}</td>
+        <td class="wrap">${u.role === "admin" ? `<span class="pill">${icon("lock")}Super Admin</span>` : ""}${u.role_ids.map((id) => `<span class="pill gray">${esc(roleName.get(id) || "")}</span>`).join(" ")}${u.role !== "admin" && !u.role_ids.length ? '<span class="muted small">No role: sees only their profile</span>' : ""}${(u.department_ids || []).filter((id) => deptName.has(id)).length ? `<div class="s">Dept: ${u.department_ids.filter((id) => deptName.has(id)).map((id) => esc(deptName.get(id))).join(", ")}</div>` : ""}</td>
         <td>${statusOf(u) === "Active" ? pill("Active") : statusOf(u) === "Disabled" ? '<span class="pill gray">Disabled</span>' : '<span class="pill amber">Default password</span>'}</td>
         <td class="nowrap">${u.last_login_at ? fmtDate(u.last_login_at) : '<span class="muted small">Never</span>'}</td>
         <td class="num nowrap"><div class="doc-actions">
@@ -2527,6 +2540,8 @@ function editUser(u, roles) {
   const self = u && u.id === state.user.id;
   const employee = roles.find((r) => r.name === "Employee");
   const chosen = new Set(u ? u.role_ids : employee ? [employee.id] : []);
+  const depts = roles.departments || [];
+  const inDept = new Set(u?.department_ids || []);
   openInfo(isNew ? "Add user" : `Edit ${esc(u.name || u.email)}`, `
     <form id="user-form" class="form-grid user-form" novalidate>
       <div class="field"><label for="uf-name">Full name <span class="req">*</span></label><input id="uf-name" value="${esc(u?.name || "")}" required></div>
@@ -2541,6 +2556,11 @@ function editUser(u, roles) {
           : '<p class="muted small">No roles yet. <a href="#/roles">Create a role</a> first.</p>'}</div>
         <span class="hint">An employee's access is the combination of all their roles. Everyone can open My profile.</span>
       </div>
+      ${depts.length ? `<div class="field full">
+        <label>Departments</label>
+        <div id="uf-depts" class="role-checks dept-checks">${depts.map((d) => `<label class="check-row"><input type="checkbox" value="${d.id}" ${inDept.has(d.id) ? "checked" : ""}><span><b>${esc(d.name)}</b>${d.active === "No" ? ' <span class="muted">· inactive</span>' : ""}</span></label>`).join("")}</div>
+        <span class="hint">In Department Review they see and file reports only for these departments.</span>
+      </div>` : ""}
       <p class="form-error full" id="uf-error"></p>
       <div class="row-actions full">
         ${!isNew && !self ? `<button type="button" class="btn btn-danger" id="uf-delete">${icon("trash")}Delete login</button><span class="spacer"></span>` : '<span class="spacer"></span>'}
@@ -2563,6 +2583,7 @@ function editUser(u, roles) {
       employee_code: $("#uf-code").value.trim(), super_admin: $("#uf-super").checked,
       role_ids: $$("#uf-roles input:checked").map((x) => Number(x.value)),
     };
+    if ($("#uf-depts")) body.department_ids = $$("#uf-depts input:checked").map((x) => Number(x.value));
     if (!body.name) return ($("#uf-error").textContent = "Enter the full name.");
     if (!body.email) return ($("#uf-error").textContent = "Enter the email.");
     if (self) delete body.super_admin;

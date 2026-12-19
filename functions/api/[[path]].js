@@ -8,7 +8,7 @@ import {
 import { documentsRoute, listVisible, filterVisible, VISIBLE_SQL } from "../../src/documents.js";
 import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
 import { expenseFilesRoute, deleteExpenseFiles } from "../../src/expense-files.js";
-import { reviewRoute } from "../../src/review.js";
+import { reviewRoute, reviewScope, departmentsRoute } from "../../src/review.js";
 import { approvalsRoute, approvalFilesRoute } from "../../src/approvals.js";
 import { PERMISSION_MODULES, ACTIONS, DEFAULT_STAFF_PASSWORD, can, cleanPermissions, permissionsFor, mergePermissions } from "../../src/access.js";
 import { sendMail, mailConfigured } from "../../src/mailer.js";
@@ -47,6 +47,7 @@ const json = (data, status = 200, extra = {}) =>
   });
 const isAdmin = (u) => u && u.role === "admin";
 const isStaff = (u) => u && (u.role === "admin" || u.role === "staff");
+const reviewAll = (u) => isAdmin(u) || can(u, "review", "approve");
 const requireAdmin = (u) => { if (!isAdmin(u)) throw new HttpError(403, "Only the Super Admin can do this."); };
 const VERB = { view: "see", create: "add", edit: "change", delete: "delete", export: "export", approve: "approve" };
 const need = (u, module, action = "view") => {
@@ -550,6 +551,14 @@ async function usersRoute(request, env, user, id, action) {
       ...ids.map((rid) => db.prepare("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)").bind(uid, rid)),
     ]);
   };
+  const setDepartments = async (uid, deptIds) => {
+    const valid = new Set((await db.prepare("SELECT id FROM review_departments").all()).results.map((r) => r.id));
+    const ids = [...new Set((deptIds || []).map(Number))].filter((x) => valid.has(x));
+    await db.batch([
+      db.prepare("DELETE FROM department_members WHERE user_id = ?").bind(uid),
+      ...ids.map((d) => db.prepare("INSERT INTO department_members (department_id, user_id) VALUES (?, ?)").bind(d, uid)),
+    ]);
+  };
   const cleanEmail = (v) => {
     const email = String(v || "").trim().toLowerCase();
     if (!firstEmail(email) || firstEmail(email) !== email) throw new HttpError(400, "Enter a valid email.");
@@ -562,13 +571,15 @@ async function usersRoute(request, env, user, id, action) {
   };
 
   if (!id && method === "GET") {
-    const [users, links] = await Promise.all([
+    const [users, links, depts] = await Promise.all([
       db.prepare(`SELECT id, name, email, role, phone, employee_code, active, last_login_at, created_at, must_change_password,
                          photo_key IS NOT NULL AS has_photo, password_hash IS NOT NULL AS has_password
                   FROM users WHERE role IN ('admin', 'staff') ORDER BY role, name COLLATE NOCASE`).all(),
       db.prepare("SELECT user_id, role_id FROM user_roles").all(),
+      db.prepare("SELECT user_id, department_id FROM department_members").all(),
     ]);
-    return json(users.results.map((u) => ({ ...u, role_ids: links.results.filter((l) => l.user_id === u.id).map((l) => l.role_id) })));
+    return json(users.results.map((u) => ({ ...u, role_ids: links.results.filter((l) => l.user_id === u.id).map((l) => l.role_id),
+      department_ids: depts.results.filter((l) => l.user_id === u.id).map((l) => l.department_id) })));
   }
   if (!id && method === "POST") {
     const b = await body(request);
@@ -581,6 +592,7 @@ async function usersRoute(request, env, user, id, action) {
         String(b.phone || "").trim() || null, String(b.employee_code || "").trim() || null, await hashPassword(password, iterations(env)))
       .first();
     await setRoles(row.id, b.role_ids);
+    if ("department_ids" in b) await setDepartments(row.id, b.department_ids);
     return json({ id: row.id, email, password }, 201);
   }
 
@@ -623,6 +635,7 @@ async function usersRoute(request, env, user, id, action) {
     }
     if (Object.keys(data).length) await updateRow(db, "users", uid, data);
     if ("role_ids" in b) await setRoles(uid, b.role_ids);
+    if ("department_ids" in b) await setDepartments(uid, b.department_ids);
     if (data.active === 0) await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid).run();
     return json({ ok: true, role_ids: await rolesOf(uid) });
   }
@@ -919,7 +932,12 @@ export async function onRequest({ request, env, params, data, waitUntil }) {
     if (a === "review") {
       if (method === "PUT" && !can(user, "review", "edit")) need(user, "review", "create");
       else need(user, "review", method === "GET" ? "view" : method === "DELETE" ? "delete" : "edit");
-      return await reviewRoute({ request, env, user, sub: b, id: c, json, HttpError });
+      return await reviewRoute({ request, env, user, sub: b, id: c, json, HttpError, scope: await reviewScope(env.DB, user, reviewAll(user)) });
+    }
+    if (a === "review_departments") {
+      if (!isStaff(user)) throw new HttpError(403, "Not available to your account.");
+      if (method === "GET") { need(user, "review", "view"); if (!c) return await departmentsRoute({ db: env.DB, user, all: reviewAll(user), id: b, json, HttpError }); }
+      else if (!reviewAll(user)) throw new HttpError(403, "Only the Super Admin can change the department list.");
     }
     if (a === "bre-photo") { need(user, "bre26", method === "GET" ? "view" : "edit"); return await photoRoute({ request, env, table: b, id: c, json, HttpError }); }
     if (a === "bre_stalls" && b === "bulk" && method === "POST") { need(user, "bre26", "create"); return await bulkStalls(request, env, json, HttpError); }

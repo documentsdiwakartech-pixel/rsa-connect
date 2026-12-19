@@ -350,3 +350,7 @@ CREATE TABLE IF NOT EXISTS approval_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL REFERENCES approval_requests(id) ON DELETE CASCADE,
     file_name TEXT NOT NULL, mime_type TEXT, size_bytes INTEGER, r2_key TEXT NOT NULL, uploaded_by TEXT, created_at TEXT DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS idx_approval_files_request ON approval_files(request_id);
+
+-- Who belongs to which department (Department Review). Employees see only their own departments.
+CREATE TABLE IF NOT EXISTS department_members (department_id INTEGER NOT NULL REFERENCES review_departments(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (department_id, user_id));
+CREATE INDEX IF NOT EXISTS idx_department_members_user ON department_members(user_id);
