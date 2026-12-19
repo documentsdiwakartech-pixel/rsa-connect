@@ -238,8 +238,14 @@ async function descendantIds(db, rootId) {
 
 // level: "admin" sees everything; "staff" and "member" see an item only if it, and every
 // folder above it, is shared with them.
+export const VISIBLE_SQL = `SELECT ${FIELDS} FROM documents ORDER BY is_folder DESC, title COLLATE NOCASE`;
+
 export async function listVisible(db, level) {
-  const { results } = await db.prepare(`SELECT ${FIELDS} FROM documents ORDER BY is_folder DESC, title COLLATE NOCASE`).all();
+  return filterVisible((await db.prepare(VISIBLE_SQL).all()).results, level);
+}
+
+// Documents a login of this level may see: its own visibility and every parent folder's.
+export function filterVisible(results, level) {
   const sees = level in SEES ? SEES[level] : SEES.member;
   if (!sees) return results;
   const byId = new Map(results.map((d) => [d.id, d]));

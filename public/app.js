@@ -94,17 +94,72 @@ function waNumber(p) {
 }
 const dash = '<span class="dash">—</span>';
 
-async function api(path, opts = {}) {
-  const res = await fetch("/api/" + path, {
+// ---- API calls
+// GET results are kept for a short time, so going back to a page shows it at once instead of
+// waiting for the server again. Any change (POST, PUT, DELETE, upload) clears them, so what
+// you see after saving is always fresh. The same GET asked for twice at once is sent once.
+const API_CACHE_MS = 20000;
+const apiCache = new Map();
+const apiInflight = new Map();
+const clearApiCache = () => apiCache.clear();
+const copy = (d) => (typeof structuredClone === "function" ? structuredClone(d) : JSON.parse(JSON.stringify(d)));
+// Uploads use fetch/XMLHttpRequest directly; clear the cache for those too.
+const rawFetch = window.fetch.bind(window);
+window.fetch = (input, init = {}) => {
+  if (init.method && init.method !== "GET") { clearApiCache(); return rawFetch(input, init).finally(clearApiCache); }
+  return rawFetch(input, init);
+};
+
+// Thin progress bar at the top while the app waits for the server.
+let busy = 0, busyTimer = null;
+function setBusy(delta) {
+  busy = Math.max(0, busy + delta);
+  const bar = document.getElementById("loadbar");
+  if (!bar) return;
+  clearTimeout(busyTimer);
+  if (busy) busyTimer = setTimeout(() => bar.classList.add("on"), 150);
+  else bar.classList.remove("on");
+}
+
+async function send(path, opts) {
+  const init = {
     method: opts.method || "GET",
     headers: opts.body ? { "content-type": "application/json" } : {},
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     credentials: "same-origin",
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== "auth/login") { showLogin(); throw new Error(data.error || "Please sign in."); }
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-  return data;
+  };
+  setBusy(1);
+  try {
+    let res;
+    try { res = await rawFetch("/api/" + path, init); }
+    catch {
+      // A dropped connection (mobile data, Wi-Fi switch): try a read once more before giving up.
+      if (init.method !== "GET") throw new Error("Couldn't reach the server. Check your internet connection and try again.");
+      await new Promise((r) => setTimeout(r, 700));
+      try { res = await rawFetch("/api/" + path, init); }
+      catch { throw new Error("Couldn't reach the server. Check your internet connection and try again."); }
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && path !== "auth/login") { clearApiCache(); showLogin(); throw new Error(data.error || "Please sign in."); }
+    if (!res.ok) throw new Error(data.error || (res.status >= 500 ? "The server had a problem. Please try again in a moment." : `Request failed (${res.status})`));
+    return data;
+  } finally { setBusy(-1); }
+}
+
+async function api(path, opts = {}) {
+  const method = opts.method || "GET";
+  if (method !== "GET") {
+    clearApiCache();
+    try { return await send(path, opts); } finally { clearApiCache(); }
+  }
+  const hit = apiCache.get(path);
+  if (hit && Date.now() - hit.t < API_CACHE_MS) return copy(hit.data);
+  if (!apiInflight.has(path)) {
+    apiInflight.set(path, send(path, opts)
+      .then((data) => { apiCache.set(path, { t: Date.now(), data }); return data; })
+      .finally(() => apiInflight.delete(path)));
+  }
+  return copy(await apiInflight.get(path));
 }
 
 function toast(msg, isError = false) {
@@ -338,6 +393,7 @@ function showOnly(id) {
 }
 function showLogin() {
   state.user = null;
+  clearApiCache();
   showOnly("login-screen");
   setTimeout(() => $("#login-id").focus(), 30);
 }
@@ -437,13 +493,16 @@ async function logout() {
 document.addEventListener("click", (e) => { if (e.target.closest("[data-logout]")) { e.preventDefault(); logout(); } });
 
 async function startSession(user) {
+  clearApiCache();
   state.user = user;
   if (user.must_set_password) { showOnly("setpw-screen"); $("#setpw-1").focus(); return; }
   showOnly("app-shell");
   paintUser();
   $("#menu-my").hidden = isStaff() || !user.member_id;
-  await Promise.all([refreshCounts(), can("members") ? loadMembers().catch(() => {}) : null, loadLabels()]);
+  await loadLabels();
+  refreshCounts();
   if (!isStaff() && user.member_id) {
+    await loadMembers().catch(() => {});
     const mine = state.members.find((m) => m.id === user.member_id);
     if (mine) $("#user-role").textContent = "Member · " + mine.name;
   }
@@ -460,8 +519,18 @@ function paintUser() {
 }
 
 /* =========================================================== navigation */
+// Section names are kept in the browser too, so the first page can draw without waiting.
 async function loadLabels() {
-  try { state.labels = await api("labels"); } catch { state.labels = {}; }
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("rsa-labels") || "null"); } catch {}
+  const fresh = api("labels").then((l) => {
+    const changed = JSON.stringify(l) !== JSON.stringify(state.labels);
+    state.labels = l;
+    try { localStorage.setItem("rsa-labels", JSON.stringify(l)); } catch {}
+    if (changed && saved && state.user) render();
+  }).catch(() => { if (!saved) state.labels = {}; });
+  if (saved) { state.labels = saved; return; }
+  await fresh;
 }
 
 // Default section names, in menu order. "my" is the member-only "My membership" page.
@@ -483,6 +552,7 @@ function editSectionNames() {
     saveLabel: "Save names",
     onSave: async (data) => {
       state.labels = await api("labels", { method: "PUT", body: { labels: data } });
+      try { localStorage.setItem("rsa-labels", JSON.stringify(state.labels)); } catch {}
       toast("Section names saved");
     },
   });
@@ -799,9 +869,9 @@ function drawMembers() {
     }
   };
   const arrow = (c) => (ui.sort?.col === c ? (ui.sort.dir > 0 ? " ↑" : " ↓") : "");
-  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table>
+  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="stack">
     <thead><tr>${cols.map(([k, l, cls]) => `<th data-col="${k}" class="${cls || ""}">${l}${arrow(k)}</th>`).join("")}</tr></thead>
-    <tbody>${rows.slice(0, ui.limit).map((m) => `<tr data-id="${m.id}">${cols.map(([k, , cls]) => `<td class="${cls || ""} ${k === "name" ? "wrap" : ""} ${k === "valid_till" ? "nowrap" : ""}">${cell(m, k)}</td>`).join("")}</tr>`).join("")}</tbody>
+    <tbody>${rows.slice(0, ui.limit).map((m) => `<tr data-id="${m.id}">${cols.map(([k, l, cls]) => `<td data-label="${esc(String(l).replace(/<[^>]*>/g, ""))}" class="${cls || ""} ${k === "name" ? "wrap lead" : ""} ${k === "valid_till" ? "nowrap" : ""}">${cell(m, k)}</td>`).join("")}</tr>`).join("")}</tbody>
   </table></div>${rows.length > ui.limit ? `<div class="more-row"><button class="btn btn-sm" id="m-more">Show all ${rows.length}</button></div>` : ""}</div>`;
   $$("#m-list th").forEach((th) => th.addEventListener("click", () => {
     const col = th.dataset.col;
@@ -994,9 +1064,10 @@ function drawModule(key) {
   let columns = (!isStaff() && mod.memberColumns) || mod.columns;
   if (!isStaff()) columns = columns.filter((c) => !(mod.fields.find((f) => f.key === c) || {}).admin);
   const arrow = (c) => (ui.sort?.col === c ? (ui.sort.dir > 0 ? " ↑" : " ↓") : "");
-  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table>
-    <thead><tr>${columns.map((c) => { const f = mod.fields.find((x) => x.key === c); return `<th data-col="${c}" class="${f.type === "number" ? "num" : ""}">${esc(f.label.replace(/ \(.*\)$/, ""))}${arrow(c)}</th>`; }).join("")}</tr></thead>
-    <tbody>${rows.map((r) => `<tr data-id="${r.id}">${columns.map((c) => { const x = moduleCell(mod, c, r); return `<td class="${x.cls || ""}">${x.html}</td>`; }).join("")}</tr>`).join("")}</tbody>
+  const colLabel = (c) => (mod.fields.find((x) => x.key === c)?.label || c).replace(/ \(.*\)$/, "");
+  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="stack">
+    <thead><tr>${columns.map((c) => { const f = mod.fields.find((x) => x.key === c); return `<th data-col="${c}" class="${f.type === "number" ? "num" : ""}">${esc(colLabel(c))}${arrow(c)}</th>`; }).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr data-id="${r.id}">${columns.map((c, i) => { const x = moduleCell(mod, c, r); return `<td data-label="${esc(colLabel(c))}" class="${x.cls || ""}${i === 0 ? " lead" : ""}">${x.html}</td>`; }).join("")}</tr>`).join("")}</tbody>
   </table></div></div>`;
   $$("#mod-list th").forEach((th) => th.addEventListener("click", () => {
     const col = th.dataset.col;
@@ -1764,7 +1835,7 @@ $("[data-close-info]").addEventListener("click", () => $("#info-dialog").close()
 
 async function afterChange() {
   state.membersLoaded = false;
-  await Promise.all([refreshCounts(), loadMembers().catch(() => {})]);
+  refreshCounts();
   render();
 }
 
@@ -1884,22 +1955,22 @@ function drawApprovals() {
     $("#apr-empty-new")?.addEventListener("click", () => editRequest());
     return;
   }
-  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="apr-table">
+  list.innerHTML = `<div class="card table-card"><div class="table-wrap"><table class="apr-table stack">
     <thead><tr><th>Request ID</th><th>Title</th><th>Type</th><th>Requester</th><th>Department</th><th class="num">Amount (₹)</th><th>Priority</th>
       <th>Current level</th><th>Current approver</th><th>Status</th><th>Submitted</th><th>Needed by</th></tr></thead>
     <tbody>${rows.map((r) => `<tr data-id="${r.id}" class="${r.mine_to_act ? "apr-mine" : ""}">
-      <td class="nowrap"><b class="apr-code">${esc(r.code)}</b></td>
-      <td class="wrap"><div class="t">${esc(r.title)}</div></td>
-      <td class="nowrap">${esc(r.type)}</td>
-      <td class="nowrap">${esc(r.requester_name || "")}</td>
-      <td class="nowrap">${r.department ? esc(r.department) : dash}</td>
-      <td class="num">${r.amount == null ? dash : num(r.amount, 0)}</td>
-      <td>${aprPriority(r.priority)}</td>
-      <td class="nowrap">${r.current_label ? esc(r.current_label) : dash}</td>
-      <td class="nowrap">${r.current_approver ? `${esc(r.current_approver)}${r.mine_to_act ? ' <span class="pill amber">You</span>' : ""}` : dash}</td>
-      <td>${aprStatus(r)}</td>
-      <td class="nowrap">${aprDay(r) ? fmtDate(aprDay(r)) : dash}</td>
-      <td class="nowrap">${r.needed_by ? fmtDate(r.needed_by) : dash}</td></tr>`).join("")}</tbody>
+      <td data-label="Request ID" class="nowrap lead"><b class="apr-code">${esc(r.code)}</b></td>
+      <td data-label="Title" class="wrap lead"><div class="t">${esc(r.title)}</div></td>
+      <td data-label="Type" class="nowrap">${esc(r.type)}</td>
+      <td data-label="Requester" class="nowrap">${esc(r.requester_name || "")}</td>
+      <td data-label="Department" class="nowrap">${r.department ? esc(r.department) : dash}</td>
+      <td data-label="Amount (₹)" class="num">${r.amount == null ? dash : num(r.amount, 0)}</td>
+      <td data-label="Priority" class="">${aprPriority(r.priority)}</td>
+      <td data-label="Current level" class="nowrap">${r.current_label ? esc(r.current_label) : dash}</td>
+      <td data-label="Current approver" class="nowrap">${r.current_approver ? `${esc(r.current_approver)}${r.mine_to_act ? ' <span class="pill amber">You</span>' : ""}` : dash}</td>
+      <td data-label="Status" class="">${aprStatus(r)}</td>
+      <td data-label="Submitted" class="nowrap">${aprDay(r) ? fmtDate(aprDay(r)) : dash}</td>
+      <td data-label="Needed by" class="nowrap">${r.needed_by ? fmtDate(r.needed_by) : dash}</td></tr>`).join("")}</tbody>
   </table></div></div>`;
   $$("#apr-list tbody tr").forEach((tr) => tr.addEventListener("click", () => openRequest(Number(tr.dataset.id))));
 }
@@ -2904,6 +2975,7 @@ function uploadOne(file, { parentId, visibility, category, title, released }, on
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/documents/upload?" + qs);
+    xhr.addEventListener("loadend", clearApiCache);
     xhr.setRequestHeader("content-type", "application/octet-stream");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {

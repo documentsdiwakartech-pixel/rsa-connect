@@ -20,5 +20,11 @@ database_id = "3f360265-1639-466e-89ea-88da757ba4cc"
 binding = "FILES"
 bucket_name = "rsa-documents"
 
+# Run the API close to the D1 database instead of close to each visitor. Every page makes
+# several database queries, so this saves a long network trip per query. Static files
+# (app.js, styles.css) are still served from the edge nearest the visitor.
+[placement]
+mode = "smart"
+
 [observability]
 enabled = true

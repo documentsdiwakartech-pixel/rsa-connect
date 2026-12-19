@@ -52,6 +52,13 @@ export function newAccessCode() {
 export const normaliseCode = (code) => String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const hashAccessCode = (code) => sha256("rsa-access:" + normaliseCode(code));
 
+// A new session, as a statement to run inside a caller's batch.
+export async function newSession(db, userId) {
+  const token = randomHex(32);
+  const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+  return { token, expires, stmt: db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").bind(await sha256(token), userId, expires) };
+}
+
 export async function createSession(db, userId) {
   const token = randomHex(32);
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
@@ -74,6 +81,24 @@ export function readCookie(request, name) {
     if (k === name) return v.join("=");
   }
   return null;
+}
+
+// The signed-in user and the permissions of their roles, in one database round trip.
+export async function sessionFromRequest(db, request) {
+  const token = readCookie(request, SESSION_COOKIE);
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) return { user: null, roles: [] };
+  const hash = await sha256(token);
+  const [u, r] = await db.batch([
+    db.prepare(
+      `SELECT u.id, u.name, u.email, u.role, u.member_id, u.active, (u.password_hash IS NULL) AS must_set_password,
+              u.must_change_password, u.photo_key, s.token_hash, s.expires_at
+       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).bind(hash),
+    db.prepare(`SELECT r.permissions FROM sessions s JOIN user_roles ur ON ur.user_id = s.user_id
+       JOIN roles r ON r.id = ur.role_id WHERE s.token_hash = ?`).bind(hash),
+  ]);
+  const row = u.results[0];
+  if (!row || !row.active || row.expires_at < new Date().toISOString()) return { user: null, roles: [] };
+  return { user: row, roles: r.results };
 }
 
 export async function userFromRequest(db, request) {

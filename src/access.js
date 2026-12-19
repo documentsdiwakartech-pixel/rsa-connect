@@ -85,13 +85,19 @@ export function cleanPermissions(input) {
 const ALL = Object.fromEntries(PERMISSION_MODULES.map((m) => [m.key, [...m.actions]]));
 
 export async function permissionsFor(db, user) {
-  if (!user) return {};
-  if (user.role === "admin") return ALL;
-  if (user.role !== "staff") return {};
+  if (!user || user.role !== "staff") return mergePermissions(user, []);
   const { results } = await db
     .prepare("SELECT r.permissions FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?")
     .bind(user.id)
     .all();
+  return mergePermissions(user, results);
+}
+
+// Combines the permissions of a user's roles (rows of { permissions: JSON }).
+export function mergePermissions(user, results) {
+  if (!user) return {};
+  if (user.role === "admin") return ALL;
+  if (user.role !== "staff") return {};
   const merged = {};
   for (const r of results) {
     let p = {};

@@ -79,16 +79,15 @@ export async function approvalsRoute({ request, env, user, id, action, json, Htt
   if (!["admin", "staff"].includes(user.role)) throw new HttpError(403, "Not available to your account.");
   const admin = isAdmin(user);
   const seeAll = admin || can("edit");
-  const myRoles = new Set((await db.prepare("SELECT role_id FROM user_roles WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.role_id));
-
-  // People and roles, to name approvers.
-  const people = async () => {
-    const [users, roles] = await db.batch([
-      db.prepare("SELECT id, name, email, role, active FROM users WHERE role IN ('admin', 'staff') ORDER BY name COLLATE NOCASE"),
-      db.prepare("SELECT id, name FROM roles ORDER BY name COLLATE NOCASE"),
-    ]);
-    return { users: users.results, roles: roles.results };
-  };
+  // My roles, and all people and roles (to name approvers), in one round trip.
+  const [mine, allUsers, allRoles] = await db.batch([
+    db.prepare("SELECT role_id FROM user_roles WHERE user_id = ?").bind(user.id),
+    db.prepare("SELECT id, name, email, role, active FROM users WHERE role IN ('admin', 'staff') ORDER BY name COLLATE NOCASE"),
+    db.prepare("SELECT id, name FROM roles ORDER BY name COLLATE NOCASE"),
+  ]);
+  const myRoles = new Set(mine.results.map((r) => r.role_id));
+  const ppl = { users: allUsers.results, roles: allRoles.results };
+  const people = async () => ppl;
   const labelOf = (l, ppl) => (l.approver_type === "admin" ? "Super Admin"
     : l.approver_type === "role" ? `${ppl.roles.find((r) => r.id === l.approver_id)?.name || "Role"} (any)`
     : ppl.users.find((u) => u.id === l.approver_id)?.name || "Former user");
@@ -149,7 +148,6 @@ export async function approvalsRoute({ request, env, user, id, action, json, Htt
   if (id === "workflows") {
     if (method === "GET") {
       const rows = (await db.prepare("SELECT type, levels FROM approval_workflows").all()).results;
-      const ppl = await people();
       return json({ types: APPROVAL_TYPES, workflows: Object.fromEntries(APPROVAL_TYPES.map((t) => [t, parse(rows.find((r) => r.type === t)?.levels, [])])), ...ppl });
     }
     if (method === "PUT") {
@@ -194,10 +192,13 @@ export async function approvalsRoute({ request, env, user, id, action, json, Htt
   // ---- list / create
   if (!id) {
     if (method === "GET") {
-      const ppl = await people();
-      const rows = (await db.prepare("SELECT * FROM approval_requests ORDER BY id DESC").all()).results.map((r) => shape(r, ppl));
+      const [reqs, deptRows] = await db.batch([
+        db.prepare("SELECT * FROM approval_requests ORDER BY id DESC"),
+        db.prepare("SELECT name FROM review_departments ORDER BY sort_order, id"),
+      ]);
+      const rows = reqs.results.map((r) => shape(r, ppl));
       const list = seeAll ? rows : rows.filter(involved);
-      const depts = await db.prepare("SELECT name FROM review_departments ORDER BY sort_order, id").all().then((x) => x.results.map((d) => d.name)).catch(() => []);
+      const depts = deptRows.results.map((d) => d.name);
       return json({ requests: list, types: APPROVAL_TYPES, priorities: PRIORITIES, statuses: STATUSES, departments: depts,
         users: ppl.users.map(({ id, name }) => ({ id, name })), see_all: seeAll, is_admin: admin });
     }

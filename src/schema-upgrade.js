@@ -19,6 +19,10 @@ const DOCUMENT_COLUMNS = {
   uploaded_by: "TEXT",
 };
 
+// Raise this whenever upgrade() gains a step. Databases already at this version skip the
+// whole upgrade with one query, so a fresh server instance answers its first request quickly.
+const SCHEMA_VERSION = "2026-12-19";
+
 let upgraded = null;
 
 export function ensureSchema(db) {
@@ -32,6 +36,14 @@ export function ensureSchema(db) {
 }
 
 async function upgrade(db) {
+  const v = await db.prepare("SELECT value FROM app_settings WHERE key = 'schema_version'").first().catch(() => null);
+  if (v?.value === SCHEMA_VERSION) return;
+  await runUpgrade(db);
+  await db.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES ('schema_version', ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(SCHEMA_VERSION).run();
+}
+
+async function runUpgrade(db) {
   const { results } = await db.prepare("PRAGMA table_info(documents)").all();
   if (!results.length) return; // tables not created yet; the API reports that clearly
   const have = new Set(results.map((c) => c.name));

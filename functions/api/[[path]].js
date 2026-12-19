@@ -3,14 +3,14 @@
 // slice (active member directory, shared documents, their own company).
 import {
   hashPassword, verifyPassword, timingSafeEqual, createSession, sessionCookie,
-  newAccessCode, hashAccessCode, sha256, readCookie, SESSION_COOKIE, randomHex,
+  newAccessCode, hashAccessCode, sha256, readCookie, SESSION_COOKIE, randomHex, newSession,
 } from "../../src/auth.js";
-import { documentsRoute, listVisible } from "../../src/documents.js";
+import { documentsRoute, listVisible, filterVisible, VISIBLE_SQL } from "../../src/documents.js";
 import { BRE_TABLES, bulkStalls, photoRoute, deletePhotoOf } from "../../src/bre.js";
 import { expenseFilesRoute, deleteExpenseFiles } from "../../src/expense-files.js";
 import { reviewRoute } from "../../src/review.js";
 import { approvalsRoute, approvalFilesRoute } from "../../src/approvals.js";
-import { PERMISSION_MODULES, ACTIONS, DEFAULT_STAFF_PASSWORD, can, cleanPermissions, permissionsFor } from "../../src/access.js";
+import { PERMISSION_MODULES, ACTIONS, DEFAULT_STAFF_PASSWORD, can, cleanPermissions, permissionsFor, mergePermissions } from "../../src/access.js";
 import { sendMail, mailConfigured } from "../../src/mailer.js";
 
 const REVENUE_STREAMS = ["Membership", "Events", "Legal Cases", "Other Initiative"];
@@ -117,24 +117,32 @@ async function login(request, env) {
   const login = String(rawLogin || "").trim().toLowerCase();
   if (!login || !password) throw new HttpError(400, "Enter your email and password.");
 
-  const attempt = await db.prepare("SELECT failures, locked_until FROM login_attempts WHERE login = ?").bind(login).first();
+  // Lock-out state, the login and its role permissions: one round trip.
+  // Member-company logins are switched off for now: only RSA admins and employees sign in.
+  const userSql = "SELECT * FROM users WHERE email = ? AND role IN ('admin', 'staff')";
+  const [att, found, roleRows] = await db.batch([
+    db.prepare("SELECT failures, locked_until FROM login_attempts WHERE login = ?").bind(login),
+    db.prepare(userSql).bind(login),
+    db.prepare(`SELECT r.permissions FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id
+      WHERE u.email = ? AND u.role = 'staff'`).bind(login),
+  ]);
+  const attempt = att.results[0];
   if (attempt?.locked_until && attempt.locked_until > new Date().toISOString()) {
     throw new HttpError(429, "Too many attempts. Try again in 15 minutes.");
   }
 
   // First sign-in of the admin configured in Cloudflare secrets creates the admin account.
   const adminEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
-  if (adminEmail && login === adminEmail && env.ADMIN_PASSWORD) {
+  let user = found.results[0];
+  if (!user && adminEmail && login === adminEmail && env.ADMIN_PASSWORD) {
     const exists = await db.prepare("SELECT id FROM users WHERE email = ?").bind(adminEmail).first();
     if (!exists && timingSafeEqual(String(password), String(env.ADMIN_PASSWORD))) {
       await db.prepare("INSERT INTO users (name, email, role, password_hash) VALUES (?, ?, 'admin', ?)")
         .bind(env.ADMIN_NAME || "RSA Admin", adminEmail, await hashPassword(String(password), iterations(env)))
         .run();
+      user = await db.prepare(userSql).bind(login).first();
     }
   }
-
-  // Member-company logins are switched off for now: only RSA admins and employees sign in.
-  const user = await db.prepare("SELECT * FROM users WHERE email = ? AND role IN ('admin', 'staff')").bind(login).first();
 
   let ok = false;
   if (user && user.active) {
@@ -153,13 +161,15 @@ async function login(request, env) {
     throw new HttpError(401, "That email and password don't match.");
   }
 
+  const session = await newSession(db, user.id);
   await db.batch([
     db.prepare("DELETE FROM login_attempts WHERE login = ?").bind(login),
     db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").bind(user.id),
     db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(new Date().toISOString()),
+    session.stmt,
   ]);
-  const { token } = await createSession(db, user.id);
-  const perms = await permissionsFor(db, user);
+  const token = session.token;
+  const perms = mergePermissions(user, roleRows.results);
   return json(
     { user: publicUser({ ...user, perms, must_set_password: !user.password_hash }) },
     200,
@@ -321,57 +331,60 @@ const iterations = (env) => Math.min(Math.max(Number(env.PBKDF2_ITERATIONS) || 1
 
 /* ---------------------------------------------------------------- dashboard */
 
+// Dashboard figures, from one batch: one database round trip.
 async function stats(db, user) {
-  const one = (sql, ...a) => db.prepare(sql).bind(...a).first();
-  const [members, recent] = await Promise.all([
-    one(`SELECT COUNT(*) AS total,
+  const staff = isStaff(user);
+  if (staff) need(user, "dashboard");
+  const today = todayISO();
+  const in60 = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
+  const now = new Date();
+  const fyStart = `${now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1}-04-01`;
+  const q = [
+    db.prepare(`SELECT COUNT(*) AS total,
                 SUM(status = 'Active') AS active, SUM(status = 'Pending') AS pending, SUM(status = 'Inactive') AS inactive
          FROM members`),
     db.prepare(`SELECT id, name, business_area, city, capacity_mw, status, tenure_start FROM members
-                WHERE status != 'Inactive' ORDER BY COALESCE(tenure_start, created_at) DESC, id DESC LIMIT 6`).all(),
-  ]);
+                WHERE status != 'Inactive' ORDER BY COALESCE(tenure_start, created_at) DESC, id DESC LIMIT 6`),
+  ];
+  if (!staff) {
+    q.push(user.member_id ? db.prepare("SELECT * FROM members WHERE id = ?").bind(user.member_id) : db.prepare("SELECT NULL AS none WHERE 0"));
+    q.push(db.prepare(VISIBLE_SQL));
+  } else {
+    q.push(
+      db.prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM revenue"),
+      db.prepare(`SELECT COALESCE(SUM(CASE WHEN status = 'Approved' THEN amount END), 0) AS approved,
+                SUM(status = 'Pending') AS pending FROM expenses`),
+      db.prepare("SELECT stream, COALESCE(SUM(amount), 0) AS total FROM revenue GROUP BY stream"),
+      db.prepare("SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM revenue WHERE stream = 'Membership' AND received_on >= ?").bind(fyStart),
+      db.prepare(`SELECT id, name, contact_person, mobile, fee_amount, valid_till, fee_status FROM members
+                WHERE status != 'Inactive' AND length(valid_till) = 10 AND valid_till <= ?
+                ORDER BY valid_till LIMIT 8`).bind(in60),
+      db.prepare(`SELECT COALESCE(NULLIF(business_area, ''), 'Not specified') AS area, COUNT(*) AS n
+                FROM members WHERE status = 'Active' GROUP BY area ORDER BY n DESC`),
+      db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(fee_amount), 0) AS amount FROM members
+                WHERE status != 'Inactive' AND fee_status IN ('Pending', 'In process')`),
+    );
+  }
+  const res = (await db.batch(q)).map((x) => x.results);
+  const members = res[0][0];
+  const recent = res[1];
   const base = {
     members: {
       total: members.total || 0, active: members.active || 0, pending: members.pending || 0,
       inactive: members.inactive || 0,
     },
-    recentMembers: !isStaff(user) ? recent.results.map((r) => only(r, MEMBER_PUBLIC_FIELDS))
-      : can(user, "members") ? recent.results : [],
+    recentMembers: !staff ? recent.map((r) => only(r, MEMBER_PUBLIC_FIELDS)) : can(user, "members") ? recent : [],
   };
-
-  if (!isStaff(user)) {
-    const [mine, docs] = await Promise.all([
-      user.member_id ? one("SELECT * FROM members WHERE id = ?", user.member_id) : null,
-      listVisible(db, "member").then((docs) => ({
-        results: docs.filter((d) => !d.is_folder).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 5),
-      })),
-    ]);
-    return { ...base, myMember: mine ? memberSelfView(mine) : null, sharedDocuments: docs.results };
+  if (!staff) {
+    const mine = res[2][0];
+    const docs = filterVisible(res[3], "member").filter((d) => !d.is_folder)
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 5);
+    return { ...base, myMember: mine ? memberSelfView(mine) : null, sharedDocuments: docs };
   }
-
-  need(user, "dashboard");
-  const today = todayISO();
-  const in60 = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
-  const now = new Date();
-  const fyStart = `${now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1}-04-01`;
-  const [revenue, expenses, streams, fyFees, renewals, areas] = await Promise.all([
-    one("SELECT COALESCE(SUM(amount), 0) AS total FROM revenue"),
-    one(`SELECT COALESCE(SUM(CASE WHEN status = 'Approved' THEN amount END), 0) AS approved,
-                SUM(status = 'Pending') AS pending FROM expenses`),
-    db.prepare("SELECT stream, COALESCE(SUM(amount), 0) AS total FROM revenue GROUP BY stream").all(),
-    one("SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM revenue WHERE stream = 'Membership' AND received_on >= ?", fyStart),
-    db.prepare(`SELECT id, name, contact_person, mobile, fee_amount, valid_till, fee_status FROM members
-                WHERE status != 'Inactive' AND length(valid_till) = 10 AND valid_till <= ?
-                ORDER BY valid_till LIMIT 8`).bind(in60).all(),
-    db.prepare(`SELECT COALESCE(NULLIF(business_area, ''), 'Not specified') AS area, COUNT(*) AS n
-                FROM members WHERE status = 'Active' GROUP BY area ORDER BY n DESC`).all(),
-  ]);
+  const [revenue, expenses, streams, fyFees, renewals, areas, pendingFees] =
+    [res[2][0], res[3][0], res[4], res[5][0], res[6], res[7], res[8][0]];
   const byStream = Object.fromEntries(REVENUE_STREAMS.map((s) => [s, 0]));
-  for (const r of streams.results) byStream[REVENUE_STREAMS.includes(r.stream) ? r.stream : "Other Initiative"] += r.total;
-  const pendingFees = await one(
-    `SELECT COUNT(*) AS n, COALESCE(SUM(fee_amount), 0) AS amount FROM members
-     WHERE status != 'Inactive' AND fee_status IN ('Pending', 'In process')`
-  );
+  for (const r of streams) byStream[REVENUE_STREAMS.includes(r.stream) ? r.stream : "Other Initiative"] += r.total;
 
   const seeMembers = can(user, "members");
   const seeMoney = can(user, "revenue") || can(user, "expenses");
@@ -390,8 +403,8 @@ async function stats(db, user) {
       pendingFeesAmount: pendingFees.amount || 0,
     },
     revenueByStream: can(user, "revenue") ? byStream : null,
-    renewals: seeMembers ? renewals.results.map((r) => ({ ...r, overdue: r.valid_till < today })) : [],
-    businessAreas: seeMembers ? areas.results : [],
+    renewals: seeMembers ? renewals.map((r) => ({ ...r, overdue: r.valid_till < today })) : [],
+    businessAreas: seeMembers ? areas : [],
   };
 }
 
@@ -399,31 +412,39 @@ function memberSelfView(m) {
   return only(m, [...MEMBER_PUBLIC_FIELDS, "registration_no", "gst_number", "fee_amount", "fee_received_on", "valid_till", "fee_status"]);
 }
 
-// Requests waiting for this login's approval (nav badge).
-async function myApprovalCount(db, user) {
-  const rows = (await db.prepare("SELECT levels, current_level FROM approval_requests WHERE status = 'Pending' AND deleted_at IS NULL").all()).results;
-  const roles = new Set((await db.prepare("SELECT role_id FROM user_roles WHERE user_id = ?").bind(user.id).all()).results.map((r) => r.role_id));
-  return rows.filter((r) => {
+// Requests waiting for this login's approval (nav badge), from pending rows and the user's roles.
+function myApprovalCount(user, pending, roleRows) {
+  const roles = new Set(roleRows.map((r) => r.role_id));
+  return pending.filter((r) => {
     let l; try { l = JSON.parse(r.levels)[r.current_level]; } catch {}
     return l && ((l.approver_type === "admin" && isAdmin(user)) || (l.approver_type === "user" && l.approver_id === user.id) || (l.approver_type === "role" && roles.has(l.approver_id)));
   }).length;
 }
 
+// Menu badges. Every count comes from one batch: one database round trip.
 async function counts(db, user) {
-  if (isStaff(user)) {
-    const names = ["members", "revenue", "expenses", "employees"].filter((t) => can(user, t));
-    const rows = names.length ? await db.batch(names.map((t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`))) : [];
-    const out = Object.fromEntries(names.map((t, i) => [t, rows[i].results[0].n]));
-    if (can(user, "documents")) out.documents = (await listVisible(db, docLevel(user))).filter((d) => !d.is_folder).length;
-    // Nav badge for BRE 26: stalls booked.
-    if (can(user, "bre26")) out.bre26 = (await db.prepare("SELECT COUNT(*) AS n FROM bre_stalls WHERE status = 'Booked'").first().catch(() => null))?.n ?? 0;
-    if (isAdmin(user)) out.users = (await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role IN ('admin', 'staff')").first()).n;
-    if (can(user, "approvals")) out.approvals = await myApprovalCount(db, user).catch(() => 0);
-    return out;
+  if (!isStaff(user)) {
+    const [m, docs] = await db.batch([db.prepare("SELECT COUNT(*) AS n FROM members WHERE status = 'Active'"), db.prepare(VISIBLE_SQL)]);
+    return { members: m.results[0].n, documents: filterVisible(docs.results, "member").filter((d) => !d.is_folder).length };
   }
-  const m = await db.prepare("SELECT COUNT(*) AS n FROM members WHERE status = 'Active'").first();
-  const docs = (await listVisible(db, "member")).filter((d) => !d.is_folder).length;
-  return { members: m.n, documents: docs };
+  const q = {};
+  for (const t of ["members", "revenue", "expenses", "employees"]) if (can(user, t)) q[t] = `SELECT COUNT(*) AS n FROM ${t}`;
+  if (can(user, "documents")) q.documents = VISIBLE_SQL;
+  if (can(user, "bre26")) q.bre26 = "SELECT COUNT(*) AS n FROM bre_stalls WHERE status = 'Booked'";
+  if (isAdmin(user)) q.users = "SELECT COUNT(*) AS n FROM users WHERE role IN ('admin', 'staff')";
+  if (can(user, "approvals")) {
+    q.pending = "SELECT levels, current_level FROM approval_requests WHERE status = 'Pending' AND deleted_at IS NULL";
+    q.myroles = "SELECT role_id FROM user_roles WHERE user_id = ?";
+  }
+  const keys = Object.keys(q);
+  if (!keys.length) return {};
+  const res = await db.batch(keys.map((k) => (k === "myroles" ? db.prepare(q[k]).bind(user.id) : db.prepare(q[k]))));
+  const r = Object.fromEntries(keys.map((k, i) => [k, res[i].results]));
+  const out = {};
+  for (const k of ["members", "revenue", "expenses", "employees", "bre26", "users"]) if (r[k]) out[k] = r[k][0].n;
+  if (r.documents) out.documents = filterVisible(r.documents, docLevel(user)).filter((d) => !d.is_folder).length;
+  if (r.pending) out.approvals = myApprovalCount(user, r.pending, r.myroles);
+  return out;
 }
 
 async function search(db, user, q) {

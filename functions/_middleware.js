@@ -1,8 +1,8 @@
 // Every /api request except sign-in needs a valid session cookie.
 // The signed-in user is passed to the API as context.data.user.
-import { userFromRequest } from "../src/auth.js";
+import { sessionFromRequest } from "../src/auth.js";
 import { ensureSchema } from "../src/schema-upgrade.js";
-import { permissionsFor } from "../src/access.js";
+import { mergePermissions } from "../src/access.js";
 
 const PUBLIC_API = new Set(["/api/auth/login", "/api/auth/logout", "/api/auth/forgot", "/api/auth/reset"]);
 
@@ -34,10 +34,11 @@ export async function onRequest(context) {
   let user = null;
   try {
     await ensureSchema(env.DB);
-    user = await userFromRequest(env.DB, request);
+    const s = await sessionFromRequest(env.DB, request);
+    user = s.user;
     // Member-company logins are switched off for now.
     if (user && user.role === "member") user = null;
-    if (user) user.perms = await permissionsFor(env.DB, user);
+    if (user) user.perms = mergePermissions(user, s.roles);
   } catch (err) {
     const msg = String(err?.message || err);
     const hint = /no such table/i.test(msg) ? "Database tables are missing. Run schema.sql (see README)." : msg;
