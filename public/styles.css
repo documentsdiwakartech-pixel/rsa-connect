@@ -821,6 +821,13 @@ tr.apr-mine { background: #fffaf3; }
 .spk-tools .search-box .search-input { padding-left: 34px; }
 @media (max-width: 760px) { .secnav .seg a .i { display: none; } .secnav .seg a { padding: 8px 6px; font-size: 13.5px; } }
 
-/* Sign-in screen: round RSA logo */
-.login-logo.login-logo-round { width: 132px; height: 132px; margin-bottom: 22px; border-radius: 50%; }
-@media (max-width: 760px) { .login-logo.login-logo-round { width: 108px; height: 108px; } }
+/* Sign-in screen: round RSA logo with the RSA name beside it (same layout as the old logo) */
+.login-wordmark { display: flex; align-items: center; gap: 14px; margin-bottom: 30px; }
+.login-wordmark img { width: 76px; height: 76px; border-radius: 50%; flex: none; }
+.login-wordmark b { display: block; font-size: 42px; line-height: 1; font-weight: 700; letter-spacing: 10px; color: #14245A; }
+.login-wordmark span { display: block; margin-top: 8px; font-size: 10.5px; font-weight: 600; letter-spacing: 2.8px; text-transform: uppercase; color: #EA580C; white-space: nowrap; }
+@media (max-width: 380px) {
+  .login-wordmark img { width: 64px; height: 64px; }
+  .login-wordmark b { font-size: 36px; letter-spacing: 8px; }
+  .login-wordmark span { font-size: 9.5px; letter-spacing: 2px; }
+}
