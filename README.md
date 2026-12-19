@@ -1,4 +1,4 @@
-# RSA Connect — Rajasthan Solar Association CRM
+# RSA Portal — Rajasthan Solar Association CRM
 
 A web platform for the Rajasthan Solar Association. It runs on **Cloudflare Workers** (hosting + API), **Cloudflare D1** (database) and **Cloudflare R2** (files). There is no build step and no servers to manage.
 
@@ -74,7 +74,7 @@ Sign in as admin → **Import members** → choose the RSA members `.xlsx` → *
 
 1. Sign in to the Gmail account that should send the emails (for example documentsdiwakartech@gmail.com).
 2. Turn on **2-Step Verification**: myaccount.google.com → Security.
-3. Create an **app password**: myaccount.google.com/apppasswords → name it "RSA Connect" → copy the 16-letter password.
+3. Create an **app password**: myaccount.google.com/apppasswords → name it "RSA Portal" → copy the 16-letter password.
 4. In Cloudflare → Workers & Pages → `rsa-connect` → **Settings → Variables and Secrets**, add as **Secret**:
    - `SMTP_USER` = the Gmail address
    - `SMTP_PASS` = the app password (no spaces)

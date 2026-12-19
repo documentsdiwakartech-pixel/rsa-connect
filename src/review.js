@@ -29,7 +29,7 @@ export async function reviewScope(db, user, all) {
 }
 
 // Puts each employee login in the department that matches their job, using what the admin
-// already keeps in RSA Connect:
+// already keeps in RSA Portal:
 //   - a department's "Head (employee)" is that person's login (matched by name), and
 //   - an Employees record whose Role names a department (e.g. "Graphic Designer") links
 //     the login with the same email or name.

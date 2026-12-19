@@ -2641,7 +2641,7 @@ function editUser(u, roles) {
   syncRoles();
   $("[data-uf-cancel]").addEventListener("click", () => $("#info-dialog").close());
   $("#uf-delete")?.addEventListener("click", async () => {
-    if (!confirm(`Delete the login of ${u.name || u.email}? They can't sign in any more. Their work in RSA Connect stays.`)) return;
+    if (!confirm(`Delete the login of ${u.name || u.email}? They can't sign in any more. Their work in RSA Portal stays.`)) return;
     try { await api(`users/${u.id}`, { method: "DELETE" }); $("#info-dialog").close(); toast("Login deleted"); refreshCounts(); render(); } catch (e) { $("#uf-error").textContent = e.message; }
   });
   $("#user-form").addEventListener("submit", async (e) => {
@@ -2707,7 +2707,7 @@ function resetUserPassword(u) {
 function showSignInDetails(name, email, password) {
   const msg = `Hello ${name || ""},
 
-Your RSA Connect login is ready.
+Your RSA Portal login is ready.
 
 Website: ${location.origin}
 Email: ${email}
@@ -2724,7 +2724,7 @@ Rajasthan Solar Association`;
     <textarea class="message-box" readonly>${esc(msg)}</textarea>
     <div class="row-actions">
       <button class="btn btn-primary" id="copy-msg">${icon("copy")}Copy message</button>
-      <a class="btn" href="mailto:${esc(email)}?subject=${encodeURIComponent("Your RSA Connect login")}&body=${encodeURIComponent(msg)}">${icon("mail")}Email</a>
+      <a class="btn" href="mailto:${esc(email)}?subject=${encodeURIComponent("Your RSA Portal login")}&body=${encodeURIComponent(msg)}">${icon("mail")}Email</a>
     </div>`);
   $("#copy-msg").addEventListener("click", () => copyText(msg));
 }

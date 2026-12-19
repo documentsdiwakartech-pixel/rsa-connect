@@ -139,7 +139,7 @@ export async function approvalsRoute({ request, env, user, id, action, json, Htt
         body = `Your request ${r.code} "${r.title}" was ${kind.toLowerCase()} by ${user.name || user.email}.\nOpen: ${origin}/#/approvals/${r.id}`;
       }
       for (const addr of [...new Set(to)].filter((a) => a && a !== user.email)) {
-        await sendMail(env, { to: addr, subject, text: `Hello,\n\n${body}\n\nRSA Connect` }).catch((e) => console.error("approval email failed", e));
+        await sendMail(env, { to: addr, subject, text: `Hello,\n\n${body}\n\nRSA Portal` }).catch((e) => console.error("approval email failed", e));
       }
     })());
   };

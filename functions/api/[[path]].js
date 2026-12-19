@@ -215,7 +215,7 @@ async function forgotPassword(request, env) {
   if (!mailConfigured(env)) {
     throw new HttpError(503, "Password reset by email isn't switched on yet. Ask the RSA admin to reset your password.");
   }
-  const sent = { ok: true, message: "If that email has an RSA Connect login, a reset link is on its way. Check your inbox (and spam)." };
+  const sent = { ok: true, message: "If that email has an RSA Portal login, a reset link is on its way. Check your inbox (and spam)." };
   const user = await db.prepare("SELECT id, name, email FROM users WHERE email = ? AND active = 1 AND role IN ('admin', 'staff')").bind(email).first();
   if (!user) return json(sent);
   // At most one email every 2 minutes per login.
@@ -232,10 +232,10 @@ async function forgotPassword(request, env) {
   try {
     await sendMail(env, {
       to: user.email,
-      subject: "Reset your RSA Connect password",
+      subject: "Reset your RSA Portal password",
       text: `Hello ${user.name || ""},
 
-We received a request to reset the password of your RSA Connect account (${user.email}).
+We received a request to reset the password of your RSA Portal account (${user.email}).
 
 Open this link to choose a new password. It works once, for ${RESET_MINUTES} minutes:
 ${link}

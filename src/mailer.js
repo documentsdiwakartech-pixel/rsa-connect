@@ -1,7 +1,7 @@
 // Sends email through an SMTP server (Gmail by default) using Workers TCP sockets.
 // Secrets: SMTP_USER (the Gmail address) and SMTP_PASS (a Google "app password").
 // Optional vars: SMTP_HOST (smtp.gmail.com), SMTP_PORT (465 = TLS, 587 = STARTTLS),
-// MAIL_FROM_NAME ("RSA Connect"). SMTP_SECURE="off" is only for local testing.
+// MAIL_FROM_NAME ("RSA Portal"). SMTP_SECURE="off" is only for local testing.
 import { connect } from "cloudflare:sockets";
 
 export const mailConfigured = (env) => !!(env.SMTP_USER && env.SMTP_PASS);
@@ -70,7 +70,7 @@ export async function sendMail(env, { to, subject, text }) {
     await cmd(`MAIL FROM:<${from}>`, [250]);
     await cmd(`RCPT TO:<${to}>`, [250, 251]);
     await cmd("DATA", [354]);
-    const name = cleanHeader(env.MAIL_FROM_NAME || "RSA Connect");
+    const name = cleanHeader(env.MAIL_FROM_NAME || "RSA Portal");
     const message = [
       `From: ${encodeHeader(name)} <${from}>`,
       `To: <${to}>`,
