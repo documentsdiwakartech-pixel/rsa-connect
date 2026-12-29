@@ -1465,7 +1465,9 @@ function sessionPeople(r) {
 const peopleList = (people) => `<ol class="ppl-list">${people.map((p) => `<li><span class="pn">${esc(p.name)}</span>${p.role ? `<span class="pr">${esc(p.role)}</span>` : ""}</li>`).join("")}</ol>`;
 
 const VENUE_CLS = { "Panel discussion": "vn-panel", "Activity Hall-1": "vn-h1", "Activity Hall-2": "vn-h2" };
-const venueTag = (v) => `<span class="vn-tag ${VENUE_CLS[v] || ""}">${esc(v)}</span>`;
+// Display name of a hall (the stored value stays "Panel discussion").
+const venueLabel = (v) => (v === "Panel discussion" ? "Panel Discussion" : v);
+const venueTag = (v) => `<span class="vn-tag ${VENUE_CLS[v] || ""}">${esc(venueLabel(v))}</span>`;
 
 // Panel discussion agenda shows the whole programme (all halls) with a hall filter;
 // the Activity Hall tabs show their own hall. Speaker names open the speaker's profile.
@@ -1507,7 +1509,7 @@ async function breAgenda(body, venue) {
   const addBtn = (day, v) => (can("bre26", "create") ? `<button class="btn btn-sm no-print" data-add-day="${day}" data-add-venue="${esc(v)}">${icon("plus")}Add</button>` : "");
   body.innerHTML = `
     ${programme ? `<div class="vn-filter no-print" role="tablist" aria-label="Hall">${Object.values(BRE_VENUES).map((v) =>
-      `<button type="button" role="tab" aria-selected="${hall === v}" class="vn-btn ${VENUE_CLS[v] || ""} ${hall === v ? "on" : ""}" data-hall="${esc(v)}">${esc(v)}<span>${hallCount(v)}</span></button>`).join("")}</div>` : ""}
+      `<button type="button" role="tab" aria-selected="${hall === v}" class="vn-btn ${VENUE_CLS[v] || ""} ${hall === v ? "on" : ""}" data-hall="${esc(v)}">${esc(venueLabel(v))}<span>${hallCount(v)}</span></button>`).join("")}</div>` : ""}
     <div class="toolbar ag-toolbar no-print">
       <div class="seg seg-sm" role="tablist" aria-label="Day">${AGENDA_DAYS.map((d) =>
         `<button type="button" role="tab" aria-selected="${ui.day === d}" class="${ui.day === d ? "on" : ""}" data-day="${d}">${d === "all" ? "All days" : d}<span>${count(d)}</span></button>`).join("")}</div>
