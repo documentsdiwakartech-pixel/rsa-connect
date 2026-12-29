@@ -1167,8 +1167,6 @@ const BRE_TABS = [
   ["stalls", "Stalls", "store"],
   ["speakers", "Panel speakers", "mic"],
   ["panel", "Panel discussion agenda", "chat"],
-  ["hall1", "Activity Hall-1", "calendar"],
-  ["hall2", "Activity Hall-2", "calendar"],
   ["team", "Coordination team", "users"],
   ["guests", "Lamp lighting guests", "flame"],
   ["participants", "Participants & sponsors", "ticket"],
@@ -1189,6 +1187,8 @@ async function swapPane(body, draw) {
 }
 
 async function brePage(view, tab) {
+  // The Activity Hall tabs were folded into the agenda: old links open it filtered to that hall.
+  if (tab === "hall1" || tab === "hall2") { (state.ui.agenda ||= { day: "all", hall: "all" }).hall = BRE_VENUES[tab]; tab = "panel"; }
   if (!BRE_TABS.some(([k]) => k === tab)) tab = "overview";
   const [, label] = BRE_TABS.find(([k]) => k === tab);
   const title = lbl("bre26", "BRE 26");
