@@ -1476,10 +1476,10 @@ async function breAgenda(body, venue) {
   const [sessions, speakers] = await Promise.all([api("bre_sessions"), api("bre_speakers").catch(() => [])]);
   if (!body.isConnected) return;
   const hall = programme ? ui.hall : venue;
-  // Panel discussion lists every session (all halls) with its speakers;
-  // Activity Hall-1 / Hall-2 list only their own sessions: time and heading.
-  const withSpeakers = hall === "Panel discussion";
-  const venues = withSpeakers ? Object.values(BRE_VENUES) : [hall];
+  // Panel discussion is the short programme of every session (all halls): time, heading
+  // and hall only. Activity Hall-1 / Hall-2 show their own sessions in full, with speakers.
+  const withSpeakers = hall !== "Panel discussion";
+  const venues = withSpeakers ? [hall] : Object.values(BRE_VENUES);
   const all = sessions.filter((r) => venues.includes(r.venue)).sort(byStart);
   const count = (d) => (d === "all" ? all.length : all.filter((r) => r.day === d).length);
   const days = ui.day === "all" ? BRE_DAYS : [ui.day];
@@ -1491,7 +1491,8 @@ async function breAgenda(body, venue) {
     const max = 6;
     if (!withSpeakers) return `<div class="ag-row" role="button" tabindex="0" data-session="${r.id}">
       <span class="ag-time"><b>${r.start_time ? fmtTime(r.start_time) : "TBD"}</b>${r.end_time ? `<small>${fmtTime(r.end_time)}</small>` : ""}</span>
-      <span class="ag-main"><span class="ag-title ${noTopic ? "missing" : ""}">${noTopic ? "Topic not added yet" : esc(title)}</span></span>
+      <span class="ag-main"><span class="ag-title ${noTopic ? "missing" : ""}">${noTopic ? "Topic not added yet" : esc(title)}</span>
+        <span class="ag-meta">${venueTag(r.venue)}</span></span>
       <span class="ag-go" aria-hidden="true">›</span></div>`;
     return `<div class="ag-row" role="button" tabindex="0" data-session="${r.id}">
       <span class="ag-time"><b>${r.start_time ? fmtTime(r.start_time) : "TBD"}</b>${r.end_time ? `<small>${fmtTime(r.end_time)}</small>` : ""}</span>
@@ -1518,7 +1519,7 @@ async function breAgenda(body, venue) {
     <div class="ag-days">${days.map((day) => {
       const rows = all.filter((r) => r.day === day);
       return `<section class="card ag-day">
-        <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}</span>${addBtn(day, hall)}</header>
+        <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}</span>${addBtn(day, withSpeakers ? hall : "Activity Hall-1")}</header>
         ${rows.length ? `<div class="ag-list">${rows.map(row).join("")}</div>` : `<div class="empty small">Nothing planned yet.</div>`}
       </section>`;
     }).join("")}</div>`;
@@ -1526,14 +1527,14 @@ async function breAgenda(body, venue) {
   $$("[data-hall]", body).forEach((b) => b.addEventListener("click", () => { ui.hall = b.dataset.hall; redraw(); }));
   $$("[data-day]", body).forEach((b) => b.addEventListener("click", () => { ui.day = b.dataset.day; redraw(); }));
   $$("[data-add-day]", body).forEach((b) => b.addEventListener("click", () => editSession(null, { venue: b.dataset.addVenue, day: b.dataset.addDay })));
-  $("#ag-add")?.addEventListener("click", () => editSession(null, { venue: hall, day: ui.day === "all" ? "Day 1" : ui.day }));
+  $("#ag-add")?.addEventListener("click", () => editSession(null, { venue: withSpeakers ? hall : "Activity Hall-1", day: ui.day === "all" ? "Day 1" : ui.day }));
   const open = (el) => viewSession(all.find((r) => r.id === Number(el.dataset.session)), sessions, speakers, !withSpeakers);
   $$("[data-session]", body).forEach((el) => {
     el.addEventListener("click", (e) => { if (!e.target.closest("[data-spk]")) open(el); });
     el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(el); } });
   });
   bindSpeakerChips(body, sessions, speakers);
-  $("#ag-spk")?.addEventListener("click", () => speakerDirectory(shownPeople, sessions, speakers, "Panel discussion"));
+  $("#ag-spk")?.addEventListener("click", () => speakerDirectory(shownPeople, sessions, speakers, hall));
   $("#ag-csv")?.addEventListener("click", () => {
     const rows = [["Day", "Starts", "Ends", "Hall", "Topic", "Moderator / in charge", "No.", "Speaker", "Designation & organisation", "Notes"]];
     for (const r of all) {
