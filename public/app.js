@@ -1188,7 +1188,7 @@ async function swapPane(body, draw) {
 
 async function brePage(view, tab) {
   // The Activity Hall tabs were folded into the agenda: old links open it filtered to that hall.
-  if (tab === "hall1" || tab === "hall2") { (state.ui.agenda ||= { day: "all", hall: "all" }).hall = BRE_VENUES[tab]; tab = "panel"; }
+  if (tab === "hall1" || tab === "hall2") { (state.ui.agenda ||= { day: "all", hall: "Panel discussion" }).hall = BRE_VENUES[tab]; tab = "panel"; }
   if (!BRE_TABS.some(([k]) => k === tab)) tab = "overview";
   const [, label] = BRE_TABS.find(([k]) => k === tab);
   const title = lbl("bre26", "BRE 26");
@@ -1470,21 +1470,29 @@ const venueTag = (v) => `<span class="vn-tag ${VENUE_CLS[v] || ""}">${esc(v)}</s
 // Panel discussion agenda shows the whole programme (all halls) with a hall filter;
 // the Activity Hall tabs show their own hall. Speaker names open the speaker's profile.
 async function breAgenda(body, venue) {
-  const ui = (state.ui.agenda ||= { day: "all", hall: "all" });
+  const ui = (state.ui.agenda ||= { day: "all", hall: "Panel discussion" });
+  if (!Object.values(BRE_VENUES).includes(ui.hall)) ui.hall = "Panel discussion";
   const programme = venue === "Panel discussion";
   const [sessions, speakers] = await Promise.all([api("bre_sessions"), api("bre_speakers").catch(() => [])]);
   if (!body.isConnected) return;
   const hall = programme ? ui.hall : venue;
-  const venues = hall === "all" ? Object.values(BRE_VENUES) : [hall];
+  // Panel discussion lists every session (all halls) with its speakers;
+  // Activity Hall-1 / Hall-2 list only their own sessions: time and heading.
+  const withSpeakers = hall === "Panel discussion";
+  const venues = withSpeakers ? Object.values(BRE_VENUES) : [hall];
   const all = sessions.filter((r) => venues.includes(r.venue)).sort(byStart);
   const count = (d) => (d === "all" ? all.length : all.filter((r) => r.day === d).length);
   const days = ui.day === "all" ? BRE_DAYS : [ui.day];
   const shownPeople = speakerIndex(all, speakers);
-  const hallCount = (v) => sessions.filter((r) => v === "all" || r.venue === v).length;
+  const hallCount = (v) => sessions.filter((r) => v === "Panel discussion" || r.venue === v).length;
   const row = (r) => {
     const isPanel = r.venue === "Panel discussion";
     const { title, people, noTopic } = sessionPeople(r);
     const max = 6;
+    if (!withSpeakers) return `<div class="ag-row" role="button" tabindex="0" data-session="${r.id}">
+      <span class="ag-time"><b>${r.start_time ? fmtTime(r.start_time) : "TBD"}</b>${r.end_time ? `<small>${fmtTime(r.end_time)}</small>` : ""}</span>
+      <span class="ag-main"><span class="ag-title ${noTopic ? "missing" : ""}">${noTopic ? "Topic not added yet" : esc(title)}</span></span>
+      <span class="ag-go" aria-hidden="true">›</span></div>`;
     return `<div class="ag-row" role="button" tabindex="0" data-session="${r.id}">
       <span class="ag-time"><b>${r.start_time ? fmtTime(r.start_time) : "TBD"}</b>${r.end_time ? `<small>${fmtTime(r.end_time)}</small>` : ""}</span>
       <span class="ag-main">
@@ -1497,42 +1505,35 @@ async function breAgenda(body, venue) {
   };
   const addBtn = (day, v) => (can("bre26", "create") ? `<button class="btn btn-sm no-print" data-add-day="${day}" data-add-venue="${esc(v)}">${icon("plus")}Add</button>` : "");
   body.innerHTML = `
-    ${programme ? `<div class="vn-filter no-print" role="tablist" aria-label="Hall">${["all", ...Object.values(BRE_VENUES)].map((v) =>
-      `<button type="button" role="tab" aria-selected="${hall === v}" class="vn-btn ${VENUE_CLS[v] || "vn-all"} ${hall === v ? "on" : ""}" data-hall="${esc(v)}">${v === "all" ? "All halls" : esc(v)}<span>${hallCount(v)}</span></button>`).join("")}</div>` : ""}
+    ${programme ? `<div class="vn-filter no-print" role="tablist" aria-label="Hall">${Object.values(BRE_VENUES).map((v) =>
+      `<button type="button" role="tab" aria-selected="${hall === v}" class="vn-btn ${VENUE_CLS[v] || ""} ${hall === v ? "on" : ""}" data-hall="${esc(v)}">${esc(v)}<span>${hallCount(v)}</span></button>`).join("")}</div>` : ""}
     <div class="toolbar ag-toolbar no-print">
       <div class="seg seg-sm" role="tablist" aria-label="Day">${AGENDA_DAYS.map((d) =>
         `<button type="button" role="tab" aria-selected="${ui.day === d}" class="${ui.day === d ? "on" : ""}" data-day="${d}">${d === "all" ? "All days" : d}<span>${count(d)}</span></button>`).join("")}</div>
       <span class="spacer"></span>
-      <button class="btn" id="ag-spk" ${shownPeople.length ? "" : "disabled"}>${icon("mic")}Speakers<span class="btn-count">${shownPeople.length}</span></button>
+      ${withSpeakers ? `<button class="btn" id="ag-spk" ${shownPeople.length ? "" : "disabled"}>${icon("mic")}Speakers<span class="btn-count">${shownPeople.length}</span></button>` : ""}
       ${can("bre26", "export") && all.length ? `<button class="btn" id="ag-csv">${icon("download")}Download Excel</button>` : ""}
       ${can("bre26", "create") ? `<button class="btn btn-primary" id="ag-add">${icon("plus")}Add session</button>` : ""}
     </div>
     <div class="ag-days">${days.map((day) => {
       const rows = all.filter((r) => r.day === day);
-      const groups = venues.map((v) => [v, rows.filter((r) => r.venue === v)]);
       return `<section class="card ag-day">
-        <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}${venues.length > 1 ? ` in ${groups.filter(([, g]) => g.length).length} of ${venues.length} halls` : ""}</span>
-          ${venues.length === 1 ? addBtn(day, venues[0]) : ""}</header>
-        ${venues.length === 1
-          ? (rows.length ? `<div class="ag-list">${rows.map(row).join("")}</div>` : `<div class="empty small">Nothing planned yet.</div>`)
-          : groups.map(([v, g]) => `<div class="ag-hall">
-              <div class="ag-hall-head">${venueTag(v)}<span class="muted small">${g.length} ${g.length === 1 ? "session" : "sessions"}</span>${addBtn(day, v)}</div>
-              ${g.length ? `<div class="ag-list">${g.map(row).join("")}</div>` : `<p class="ag-none muted small">Nothing planned in ${esc(v)} on ${day} yet.</p>`}
-            </div>`).join("")}
+        <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}</span>${addBtn(day, hall)}</header>
+        ${rows.length ? `<div class="ag-list">${rows.map(row).join("")}</div>` : `<div class="empty small">Nothing planned yet.</div>`}
       </section>`;
     }).join("")}</div>`;
   const redraw = () => breAgenda(body, venue);
   $$("[data-hall]", body).forEach((b) => b.addEventListener("click", () => { ui.hall = b.dataset.hall; redraw(); }));
   $$("[data-day]", body).forEach((b) => b.addEventListener("click", () => { ui.day = b.dataset.day; redraw(); }));
   $$("[data-add-day]", body).forEach((b) => b.addEventListener("click", () => editSession(null, { venue: b.dataset.addVenue, day: b.dataset.addDay })));
-  $("#ag-add")?.addEventListener("click", () => editSession(null, { venue: hall === "all" ? "Panel discussion" : hall, day: ui.day === "all" ? "Day 1" : ui.day }));
-  const open = (el) => viewSession(all.find((r) => r.id === Number(el.dataset.session)), sessions, speakers);
+  $("#ag-add")?.addEventListener("click", () => editSession(null, { venue: hall, day: ui.day === "all" ? "Day 1" : ui.day }));
+  const open = (el) => viewSession(all.find((r) => r.id === Number(el.dataset.session)), sessions, speakers, !withSpeakers);
   $$("[data-session]", body).forEach((el) => {
     el.addEventListener("click", (e) => { if (!e.target.closest("[data-spk]")) open(el); });
     el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(el); } });
   });
   bindSpeakerChips(body, sessions, speakers);
-  $("#ag-spk")?.addEventListener("click", () => speakerDirectory(shownPeople, sessions, speakers, hall === "all" ? "All halls" : hall));
+  $("#ag-spk")?.addEventListener("click", () => speakerDirectory(shownPeople, sessions, speakers, "Panel discussion"));
   $("#ag-csv")?.addEventListener("click", () => {
     const rows = [["Day", "Starts", "Ends", "Hall", "Topic", "Moderator / in charge", "No.", "Speaker", "Designation & organisation", "Notes"]];
     for (const r of all) {
@@ -1541,7 +1542,7 @@ async function breAgenda(body, venue) {
       if (!people.length) rows.push([...base, "", "", "", r.notes || ""]);
       people.forEach((p, i) => rows.push([...base, i + 1, p.name, p.role, i === 0 ? r.notes || "" : ""]));
     }
-    downloadCsv(`bre-${(hall === "all" ? "full programme" : hall).toLowerCase().replace(/[^a-z0-9]+/g, "-")}-agenda-${todayISO()}.csv`, rows);
+    downloadCsv(`bre-${hall.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-agenda-${todayISO()}.csv`, rows);
   });
 }
 
@@ -1644,7 +1645,7 @@ function speakerDirectory(people, sessions, speakers, scope) {
   draw();
 }
 
-function viewSession(r, sessions = [], speakers = []) {
+function viewSession(r, sessions = [], speakers = [], hideSpeakers = false) {
   if (!r) return;
   const isPanel = r.venue === "Panel discussion";
   const { title, people, noTopic } = sessionPeople(r);
@@ -1659,9 +1660,9 @@ function viewSession(r, sessions = [], speakers = []) {
     <div class="ses-detail">
       <div class="ses-chips"><span class="pill">${esc(r.day)}</span><span class="pill gray">${icon("clock")}${timeRange(r)}</span>${venueTag(r.venue)}</div>
       ${noTopic ? '<p class="banner small">The speakers were typed in the topic box. Click Edit, put the topic in Topic and pick the speakers below it.</p>' : ""}
-      ${mods.length ? `<div class="ses-block"><h4>${isPanel ? "Moderator" : "In charge"}</h4><ul class="ppl-list btns">${mods.map(personBtn).join("")}</ul></div>` : ""}
-      <div class="ses-block"><h4>${isPanel ? "Panelists" : "Speakers"}${people.length ? ` · ${people.length}` : ""}</h4>
-        ${people.length ? `<ol class="ppl-list btns">${people.map(personBtn).join("")}</ol>` : '<p class="muted small">No speakers added yet.</p>'}</div>
+      ${mods.length && !hideSpeakers ? `<div class="ses-block"><h4>${isPanel ? "Moderator" : "In charge"}</h4><ul class="ppl-list btns">${mods.map(personBtn).join("")}</ul></div>` : ""}
+      ${hideSpeakers ? "" : `<div class="ses-block"><h4>${isPanel ? "Panelists" : "Speakers"}${people.length ? ` · ${people.length}` : ""}</h4>
+        ${people.length ? `<ol class="ppl-list btns">${people.map(personBtn).join("")}</ol>` : '<p class="muted small">No speakers added yet.</p>'}</div>`}
       ${r.notes ? `<div class="ses-block"><h4>Notes</h4><p class="ses-notes">${esc(r.notes)}</p></div>` : ""}
     </div>
     <footer class="dialog-foot">
