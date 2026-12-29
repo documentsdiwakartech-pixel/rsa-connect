@@ -1464,66 +1464,204 @@ function sessionPeople(r) {
 }
 const peopleList = (people) => `<ol class="ppl-list">${people.map((p) => `<li><span class="pn">${esc(p.name)}</span>${p.role ? `<span class="pr">${esc(p.role)}</span>` : ""}</li>`).join("")}</ol>`;
 
+const VENUE_CLS = { "Panel discussion": "vn-panel", "Activity Hall-1": "vn-h1", "Activity Hall-2": "vn-h2" };
+const venueTag = (v) => `<span class="vn-tag ${VENUE_CLS[v] || ""}">${esc(v)}</span>`;
+
+// Panel discussion agenda shows the whole programme (all halls) with a hall filter;
+// the Activity Hall tabs show their own hall. Speaker names open the speaker's profile.
 async function breAgenda(body, venue) {
-  const ui = (state.ui.agenda ||= { day: "all" });
-  const all = (await api("bre_sessions")).filter((r) => r.venue === venue).sort(byStart);
+  const ui = (state.ui.agenda ||= { day: "all", hall: "all" });
+  const programme = venue === "Panel discussion";
+  const [sessions, speakers] = await Promise.all([api("bre_sessions"), api("bre_speakers").catch(() => [])]);
   if (!body.isConnected) return;
-  const isPanel = venue === "Panel discussion";
+  const hall = programme ? ui.hall : venue;
+  const venues = hall === "all" ? Object.values(BRE_VENUES) : [hall];
+  const all = sessions.filter((r) => venues.includes(r.venue)).sort(byStart);
   const count = (d) => (d === "all" ? all.length : all.filter((r) => r.day === d).length);
   const days = ui.day === "all" ? BRE_DAYS : [ui.day];
+  const shownPeople = speakerIndex(all, speakers);
+  const hallCount = (v) => sessions.filter((r) => v === "all" || r.venue === v).length;
+  const row = (r) => {
+    const isPanel = r.venue === "Panel discussion";
+    const { title, people, noTopic } = sessionPeople(r);
+    const max = 6;
+    return `<div class="ag-row" role="button" tabindex="0" data-session="${r.id}">
+      <span class="ag-time"><b>${r.start_time ? fmtTime(r.start_time) : "TBD"}</b>${r.end_time ? `<small>${fmtTime(r.end_time)}</small>` : ""}</span>
+      <span class="ag-main">
+        <span class="ag-title ${noTopic ? "missing" : ""}">${noTopic ? "Topic not added yet" : esc(title)}</span>
+        <span class="ag-meta">${r.moderator ? `<span>${isPanel ? "Moderator" : "In charge"}: <b>${esc(r.moderator)}</b></span>` : ""}${people.length ? `<span>${people.length} ${isPanel ? (people.length === 1 ? "panelist" : "panelists") : (people.length === 1 ? "speaker" : "speakers")}</span>` : ""}</span>
+        ${people.length ? `<span class="spk-chips">${people.slice(0, max).map((p) => spkChip(p, speakers)).join("")}${people.length > max ? `<span class="spk-more">+${people.length - max} more</span>` : ""}</span>` : ""}
+        ${people.length ? `<span class="ag-print">${people.map((p) => esc(p.name + (p.role ? ` (${p.role})` : ""))).join("; ")}</span>` : ""}
+      </span>
+      <span class="ag-go" aria-hidden="true">›</span></div>`;
+  };
+  const addBtn = (day, v) => (can("bre26", "create") ? `<button class="btn btn-sm no-print" data-add-day="${day}" data-add-venue="${esc(v)}">${icon("plus")}Add</button>` : "");
   body.innerHTML = `
+    ${programme ? `<div class="vn-filter no-print" role="tablist" aria-label="Hall">${["all", ...Object.values(BRE_VENUES)].map((v) =>
+      `<button type="button" role="tab" aria-selected="${hall === v}" class="vn-btn ${VENUE_CLS[v] || "vn-all"} ${hall === v ? "on" : ""}" data-hall="${esc(v)}">${v === "all" ? "All halls" : esc(v)}<span>${hallCount(v)}</span></button>`).join("")}</div>` : ""}
     <div class="toolbar ag-toolbar no-print">
       <div class="seg seg-sm" role="tablist" aria-label="Day">${AGENDA_DAYS.map((d) =>
         `<button type="button" role="tab" aria-selected="${ui.day === d}" class="${ui.day === d ? "on" : ""}" data-day="${d}">${d === "all" ? "All days" : d}<span>${count(d)}</span></button>`).join("")}</div>
       <span class="spacer"></span>
+      <button class="btn" id="ag-spk" ${shownPeople.length ? "" : "disabled"}>${icon("mic")}Speakers<span class="btn-count">${shownPeople.length}</span></button>
       ${can("bre26", "export") && all.length ? `<button class="btn" id="ag-csv">${icon("download")}Download Excel</button>` : ""}
       ${can("bre26", "create") ? `<button class="btn btn-primary" id="ag-add">${icon("plus")}Add session</button>` : ""}
     </div>
     <div class="ag-days">${days.map((day) => {
       const rows = all.filter((r) => r.day === day);
+      const groups = venues.map((v) => [v, rows.filter((r) => r.venue === v)]);
       return `<section class="card ag-day">
-        <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}</span>
-          ${can("bre26", "create") ? `<button class="btn btn-sm no-print" data-add-day="${day}">${icon("plus")}Add</button>` : ""}</header>
-        ${rows.length ? `<div class="ag-list">${rows.map((r) => {
-          const { title, people, noTopic } = sessionPeople(r);
-          const meta = [people.length ? `${people.length} ${isPanel ? (people.length === 1 ? "panelist" : "panelists") : (people.length === 1 ? "speaker" : "speakers")}` : "", r.moderator ? `${isPanel ? "Moderator" : "In charge"}: ${r.moderator}` : ""].filter(Boolean);
-          return `<button type="button" class="ag-row" data-session="${r.id}">
-            <span class="ag-time"><b>${r.start_time ? fmtTime(r.start_time) : "TBD"}</b>${r.end_time ? `<small>${fmtTime(r.end_time)}</small>` : ""}</span>
-            <span class="ag-main"><span class="ag-title ${noTopic ? "missing" : ""}">${noTopic ? "Topic not added yet" : esc(title)}</span>
-              ${meta.length ? `<span class="ag-meta">${meta.map(esc).join(" · ")}</span>` : ""}
-              ${people.length ? `<span class="ag-print">${people.map((p) => esc(p.name + (p.role ? ` (${p.role})` : ""))).join("; ")}</span>` : ""}</span>
-            <span class="ag-go" aria-hidden="true">›</span></button>`;
-        }).join("")}</div>` : `<div class="empty small">Nothing planned yet.</div>`}
+        <header><h3>${day}</h3><span class="muted small">${rows.length} ${rows.length === 1 ? "session" : "sessions"}${venues.length > 1 ? ` in ${groups.filter(([, g]) => g.length).length} of ${venues.length} halls` : ""}</span>
+          ${venues.length === 1 ? addBtn(day, venues[0]) : ""}</header>
+        ${venues.length === 1
+          ? (rows.length ? `<div class="ag-list">${rows.map(row).join("")}</div>` : `<div class="empty small">Nothing planned yet.</div>`)
+          : groups.map(([v, g]) => `<div class="ag-hall">
+              <div class="ag-hall-head">${venueTag(v)}<span class="muted small">${g.length} ${g.length === 1 ? "session" : "sessions"}</span>${addBtn(day, v)}</div>
+              ${g.length ? `<div class="ag-list">${g.map(row).join("")}</div>` : `<p class="ag-none muted small">Nothing planned in ${esc(v)} on ${day} yet.</p>`}
+            </div>`).join("")}
       </section>`;
     }).join("")}</div>`;
-  $$("[data-day]", body).forEach((b) => b.addEventListener("click", () => { ui.day = b.dataset.day; breAgenda(body, venue); }));
-  $$("[data-add-day]", body).forEach((b) => b.addEventListener("click", () => editSession(null, { venue, day: b.dataset.addDay })));
-  $("#ag-add")?.addEventListener("click", () => editSession(null, { venue, day: ui.day === "all" ? "Day 1" : ui.day }));
-  $$("[data-session]", body).forEach((b) => b.addEventListener("click", () => viewSession(all.find((r) => r.id === Number(b.dataset.session)))));
+  const redraw = () => breAgenda(body, venue);
+  $$("[data-hall]", body).forEach((b) => b.addEventListener("click", () => { ui.hall = b.dataset.hall; redraw(); }));
+  $$("[data-day]", body).forEach((b) => b.addEventListener("click", () => { ui.day = b.dataset.day; redraw(); }));
+  $$("[data-add-day]", body).forEach((b) => b.addEventListener("click", () => editSession(null, { venue: b.dataset.addVenue, day: b.dataset.addDay })));
+  $("#ag-add")?.addEventListener("click", () => editSession(null, { venue: hall === "all" ? "Panel discussion" : hall, day: ui.day === "all" ? "Day 1" : ui.day }));
+  const open = (el) => viewSession(all.find((r) => r.id === Number(el.dataset.session)), sessions, speakers);
+  $$("[data-session]", body).forEach((el) => {
+    el.addEventListener("click", (e) => { if (!e.target.closest("[data-spk]")) open(el); });
+    el.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); open(el); } });
+  });
+  bindSpeakerChips(body, sessions, speakers);
+  $("#ag-spk")?.addEventListener("click", () => speakerDirectory(shownPeople, sessions, speakers, hall === "all" ? "All halls" : hall));
   $("#ag-csv")?.addEventListener("click", () => {
-    const rows = [["Day", "Starts", "Ends", "Venue", "Topic", isPanel ? "Moderator" : "In charge", "No.", "Speaker", "Designation & organisation", "Notes"]];
+    const rows = [["Day", "Starts", "Ends", "Hall", "Topic", "Moderator / in charge", "No.", "Speaker", "Designation & organisation", "Notes"]];
     for (const r of all) {
       const { title, people, noTopic } = sessionPeople(r);
       const base = [r.day, r.start_time ? fmtTime(r.start_time) : "", r.end_time ? fmtTime(r.end_time) : "", r.venue, noTopic ? "" : title, r.moderator || ""];
       if (!people.length) rows.push([...base, "", "", "", r.notes || ""]);
       people.forEach((p, i) => rows.push([...base, i + 1, p.name, p.role, i === 0 ? r.notes || "" : ""]));
     }
-    downloadCsv(`bre26-${venue.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-agenda-${todayISO()}.csv`, rows);
+    downloadCsv(`bre-${(hall === "all" ? "full programme" : hall).toLowerCase().replace(/[^a-z0-9]+/g, "-")}-agenda-${todayISO()}.csv`, rows);
   });
 }
 
-function viewSession(r) {
+// ---- Speakers: everyone named in sessions, matched to the Panel speakers list by name.
+const speakerOf = (name, speakers) => speakers.find((s) => normName(s.name) === normName(name));
+const spkPhoto = (s, size = "") => (s?.photo_key
+  ? `<img class="spk-ph ${size}" src="/api/bre-photo/bre_speakers/${s.id}?v=${encodeURIComponent(s.photo_key)}" alt="" loading="lazy">`
+  : `<span class="spk-ph ini ${size}">${esc(spkInitials(s?.name || ""))}</span>`);
+function spkInitials(name) {
+  const w = String(name).replace(/^(mr|mrs|ms|dr|shri|smt|prof)\.?\s+/i, "").split(/\s+/).filter(Boolean);
+  return ((w[0]?.[0] || "") + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase() || "?";
+}
+const spkChip = (p, speakers) => {
+  const s = speakerOf(p.name, speakers);
+  return `<button type="button" class="spk-chip" data-spk="${esc(p.name)}" title="${esc(p.role || "View speaker")}">${spkPhoto(s || { name: p.name }, "xs")}<span>${esc(p.name)}</span></button>`;
+};
+// Unique people across sessions, with their sessions.
+function speakerIndex(list, speakers) {
+  const map = new Map();
+  for (const r of list) {
+    const { people } = sessionPeople(r);
+    const add = (name, role, as) => {
+      const key = normName(name);
+      if (!key) return;
+      if (!map.has(key)) map.set(key, { name, role, rec: speakerOf(name, speakers), sessions: [] });
+      const e = map.get(key);
+      if (!e.role && role) e.role = role;
+      if (!e.sessions.some((x) => x.r.id === r.id)) e.sessions.push({ r, as });
+    };
+    people.forEach((p) => add(p.name, p.role, r.venue === "Panel discussion" ? "Panelist" : "Speaker"));
+    if (r.moderator) for (const p of parsePeople(r.moderator)) add(p.name, p.role, r.venue === "Panel discussion" ? "Moderator" : "In charge");
+  }
+  return [...map.values()].sort((a, b) => normName(a.name).localeCompare(normName(b.name)));
+}
+function bindSpeakerChips(root, sessions, speakers) {
+  $$("[data-spk]", root).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); speakerProfile(b.dataset.spk, sessions, speakers); }));
+}
+
+function speakerProfile(name, sessions, speakers) {
+  const entry = speakerIndex(sessions, speakers).find((e) => normName(e.name) === normName(name)) || { name, role: "", rec: speakerOf(name, speakers), sessions: [] };
+  const s = entry.rec;
+  const role = s ? [s.designation, s.organisation].filter(Boolean).join(", ") : entry.role;
+  const list = [...entry.sessions].sort((a, b) => byStart(a.r, b.r));
+  const dlg = aprDialog(`
+    <header class="dialog-head"><h2>Speaker</h2><button type="button" class="icon-btn" data-x aria-label="Close">${icon("x")}</button></header>
+    <div class="ses-detail">
+      <div class="spk-hero">${spkPhoto(s || { name }, "lg")}
+        <div><h3>${esc(s?.name || entry.name)}</h3>${role ? `<p class="muted">${esc(role)}</p>` : ""}
+          <div class="ses-chips">${s?.status ? pill(s.status) : ""}${s?.day ? `<span class="pill gray">${esc(s.day)}</span>` : ""}${s?.panel ? `<span class="pill blue">${esc(s.panel)}</span>` : ""}</div></div>
+      </div>
+      ${s && (s.phone || s.email) ? `<div class="ses-block"><h4>Contact</h4><p>${[s.phone ? `<a href="tel:${esc(s.phone)}">${esc(s.phone)}</a>` : "", s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ""].filter(Boolean).join(" · ")}</p></div>` : ""}
+      <div class="ses-block"><h4>Sessions${list.length ? ` · ${list.length}` : ""}</h4>
+        ${list.length ? `<div class="spk-sessions">${list.map(({ r, as }) => {
+          const { title, noTopic } = sessionPeople(r);
+          return `<button type="button" class="spk-ses" data-open="${r.id}"><span class="t">${noTopic ? "Topic not added yet" : esc(title)}</span>
+            <span class="m">${venueTag(r.venue)}<span>${esc(r.day)} · ${timeRange(r)}</span><span class="pill gray">${as}</span></span></button>`;
+        }).join("")}</div>` : '<p class="muted small">Not in any session yet.</p>'}</div>
+      ${s?.notes ? `<div class="ses-block"><h4>Notes</h4><p class="ses-notes">${esc(s.notes)}</p></div>` : ""}
+      ${!s ? `<p class="banner small">${esc(entry.name)} isn't in the Panel speakers list yet, so there's no photo or contact.${can("bre26", "create") ? " Add them to keep their details in one place." : ""}</p>` : ""}
+    </div>
+    <footer class="dialog-foot">
+      <span class="spacer"></span><button type="button" class="btn" data-x>Close</button>
+      ${!s && can("bre26", "create") ? `<button type="button" class="btn btn-primary" id="spk-add">${icon("plus")}Add to Panel speakers</button>` : ""}
+      ${s && can("bre26", "edit") ? `<button type="button" class="btn btn-primary" id="spk-edit">${icon("edit")}Edit speaker</button>` : ""}
+    </footer>`, true);
+  $$("[data-open]", dlg).forEach((b) => b.addEventListener("click", () => viewSession(sessions.find((r) => r.id === Number(b.dataset.open)), sessions, speakers)));
+  $("#spk-edit")?.addEventListener("click", () => { dlg.close(); openModuleForm("bre_speakers", s); });
+  $("#spk-add")?.addEventListener("click", () => {
+    dlg.close();
+    const [designation, ...org] = String(entry.role || "").split(/\s*,\s*/);
+    openModuleForm("bre_speakers", null, { name: entry.name, designation: designation || "", organisation: org.join(", "), status: "Confirmed",
+      day: list[0]?.r.day || "", panel: list.find((x) => x.r.venue === "Panel discussion") ? sessionPeople(list.find((x) => x.r.venue === "Panel discussion").r).title : "" });
+  });
+}
+
+function speakerDirectory(people, sessions, speakers, scope) {
+  const ui = { q: "" };
+  const dlg = aprDialog(`
+    <header class="dialog-head"><h2>Speakers · ${esc(scope)}</h2><button type="button" class="icon-btn" data-x aria-label="Close">${icon("x")}</button></header>
+    <div class="ses-detail">
+      <div class="search-box">${icon("search")}<input class="search-input" id="sd-q" type="search" placeholder="Search name, company, topic…"></div>
+      <p class="muted small" id="sd-sum"></p>
+      <div id="sd-list" class="spk-dir"></div>
+    </div>
+    <footer class="dialog-foot"><span class="spacer"></span><button type="button" class="btn" data-x>Close</button></footer>`, true);
+  const draw = () => {
+    const q = ui.q.toLowerCase();
+    const rows = people.filter((e) => !q || [e.name, e.role, e.rec?.designation, e.rec?.organisation, ...e.sessions.map((x) => x.r.title + " " + x.r.venue)].join(" ").toLowerCase().includes(q));
+    $("#sd-sum", dlg).textContent = `${rows.length} ${rows.length === 1 ? "person" : "people"}`;
+    $("#sd-list", dlg).innerHTML = rows.length ? rows.map((e) => {
+      const role = e.rec ? [e.rec.designation, e.rec.organisation].filter(Boolean).join(", ") : e.role;
+      const halls = [...new Set(e.sessions.map((x) => x.r.venue))];
+      return `<button type="button" class="spk-card" data-spk="${esc(e.name)}">${spkPhoto(e.rec || { name: e.name }, "md")}
+        <span class="b"><b>${esc(e.rec?.name || e.name)}</b>${role ? `<small>${esc(role)}</small>` : ""}
+        <span class="m">${halls.map(venueTag).join("")}<span>${e.sessions.length} ${e.sessions.length === 1 ? "session" : "sessions"}</span></span></span></button>`;
+    }).join("") : '<div class="empty small">No one matches.</div>';
+    bindSpeakerChips($("#sd-list", dlg), sessions, speakers);
+  };
+  $("#sd-q", dlg).addEventListener("input", (e) => { ui.q = e.target.value; draw(); });
+  draw();
+}
+
+function viewSession(r, sessions = [], speakers = []) {
   if (!r) return;
   const isPanel = r.venue === "Panel discussion";
   const { title, people, noTopic } = sessionPeople(r);
+  const mods = r.moderator ? parsePeople(r.moderator) : [];
+  const personBtn = (p) => {
+    const s = speakerOf(p.name, speakers);
+    const role = s ? [s.designation, s.organisation].filter(Boolean).join(", ") || p.role : p.role;
+    return `<li><button type="button" class="ppl-btn" data-spk="${esc(p.name)}">${spkPhoto(s || { name: p.name }, "sm")}<span><span class="pn">${esc(p.name)}</span>${role ? `<span class="pr">${esc(role)}</span>` : ""}</span><span class="ag-go" aria-hidden="true">›</span></button></li>`;
+  };
   const dlg = aprDialog(`
     <header class="dialog-head"><h2>${noTopic ? "Topic not added yet" : esc(title)}</h2><button type="button" class="icon-btn" data-x aria-label="Close">${icon("x")}</button></header>
     <div class="ses-detail">
-      <div class="ses-chips"><span class="pill">${esc(r.day)}</span><span class="pill gray">${icon("clock")}${timeRange(r)}</span><span class="pill blue">${esc(r.venue)}</span></div>
+      <div class="ses-chips"><span class="pill">${esc(r.day)}</span><span class="pill gray">${icon("clock")}${timeRange(r)}</span>${venueTag(r.venue)}</div>
       ${noTopic ? '<p class="banner small">The speakers were typed in the topic box. Click Edit, put the topic in Topic and pick the speakers below it.</p>' : ""}
-      ${r.moderator ? `<div class="ses-block"><h4>${isPanel ? "Moderator" : "In charge"}</h4><p>${esc(r.moderator)}</p></div>` : ""}
+      ${mods.length ? `<div class="ses-block"><h4>${isPanel ? "Moderator" : "In charge"}</h4><ul class="ppl-list btns">${mods.map(personBtn).join("")}</ul></div>` : ""}
       <div class="ses-block"><h4>${isPanel ? "Panelists" : "Speakers"}${people.length ? ` · ${people.length}` : ""}</h4>
-        ${people.length ? peopleList(people) : '<p class="muted small">No speakers added yet.</p>'}</div>
+        ${people.length ? `<ol class="ppl-list btns">${people.map(personBtn).join("")}</ol>` : '<p class="muted small">No speakers added yet.</p>'}</div>
       ${r.notes ? `<div class="ses-block"><h4>Notes</h4><p class="ses-notes">${esc(r.notes)}</p></div>` : ""}
     </div>
     <footer class="dialog-foot">
@@ -1531,6 +1669,7 @@ function viewSession(r) {
       <span class="spacer"></span><button type="button" class="btn" data-x>Close</button>
       ${can("bre26", "edit") ? `<button type="button" class="btn btn-primary" id="ses-edit">${icon("edit")}Edit</button>` : ""}
     </footer>`, true);
+  bindSpeakerChips(dlg, sessions.length ? sessions : [r], speakers);
   $("#ses-edit")?.addEventListener("click", () => editSession(r));
   $("#ses-del")?.addEventListener("click", async () => {
     if (!confirm(`Delete “${noTopic ? "this session" : title}”? This can't be undone.`)) return;
